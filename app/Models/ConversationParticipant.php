@@ -7,7 +7,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-class Conversation extends Model
+class ConversationParticipant extends Model
 {
     protected $fillable = ['name', 'is_group', 'avatar', 'created_by'];
 

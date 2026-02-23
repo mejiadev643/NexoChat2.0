@@ -34,5 +34,8 @@ Route::middleware('auth:sanctum')->group(function () {
     //prueba de vida
     Route::get('/ping', [AuthController::class, 'ping']);//validate token
 
+    // busqueda de usuarios
+    Route::get('/users/search', [ChatController::class, 'searchUsers']);
+
 
 });

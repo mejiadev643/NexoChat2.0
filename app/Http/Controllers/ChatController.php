@@ -6,6 +6,7 @@ use App\Events\MessageRead;
 use App\Events\MessageSent;
 use App\Events\NewMessageNotification;
 use App\Models\Conversation;
+use App\Models\ConversationParticipant;
 use App\Models\Message;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -120,9 +121,10 @@ class ChatController extends Controller
 
     public function createConversation(Request $request)
     {
+
         $validator = Validator::make($request->all(), [
             'user_ids' => 'required|array',
-            'user_ids.*' => 'exists:users,id',
+            'user_ids.*' => 'int|exists:users,id',
             'name' => 'required_if:is_group,true|string|max:255|nullable',
             'is_group' => 'boolean'
         ]);
@@ -175,12 +177,14 @@ class ChatController extends Controller
                 ]);
             } elseif ($request->is_group && !$request->name) {
                 return response()->json(['error' => 'Group conversations require a name'], 422);
-            } elseif (!$request->is_group && count($userIds) === 1) {
+            } elseif (!$request->is_group && count($userIds) === 2) {
+                $this->findExistingConversation($userIds);
+
                 $conversation = Conversation::create([
                     'is_group' => false,
                     'created_by' => $user->id
                 ]);
-                $conversation->participants()->attach($user->id);
+                $conversation->participants()->attach($userIds);
             } else {
                 return response()->json(['error' => 'Invalid conversation parameters'], 422);
             }
@@ -191,6 +195,77 @@ class ChatController extends Controller
         } catch (\Exception $e) {
             DB::rollBack();
             return response()->json(['error' => 'Failed to create conversation'], 500);
+        }
+    }
+    public function findExistingConversation(array $userIds)
+    {
+        $conversationId = ConversationParticipant::select("conversation_id")
+            ->whereIn("user_id", $userIds)
+            ->groupBy("conversation_id")
+            ->havingRaw("COUNT(DISTINCT user_id) = ?", [count($userIds)]) // mismos usuarios
+            ->pluck("conversation_id");
+
+        if ($conversationId->isEmpty()) {
+            return null; // No existe aún
+        }
+
+        // Verificamos que no tenga usuarios extra
+        $exactConversation = ConversationParticipant::select("conversation_id")
+            ->whereIn("conversation_id", $conversationId)
+            ->groupBy("conversation_id")
+            ->havingRaw("COUNT(user_id) = ?", [count($userIds)])
+            ->first();
+
+        return $exactConversation ? $exactConversation->conversation_id : null;
+    }
+    public function searchUsers(Request $request)
+    {
+        //buscara de manera general en nombre y correo
+        $validator = Validator::make($request->all(), [
+            'query' => 'required|string|max:255'
+        ]);
+
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 422);
+        }
+        $authUser = Auth::user();
+
+        $query = $request->input('query');
+        $users = User::where(function ($q) use ($query) {
+            $q->where('name', 'like', '%' . $query . '%')
+                ->orWhere('email', 'like', '%' . $query . '%');
+        })
+            ->where('id', '!=', $authUser->id) // excluir al autenticado
+            ->with([
+                'conversations' => function ($q) use ($authUser) {
+                    $q->where('is_group', false)
+                        ->whereHas('participants', function ($q) use ($authUser) {
+                            $q->where('user_id', $authUser->id);
+                        })
+                        ->with(['participants', 'latestMessage']);
+                }
+            ])
+            ->orderBy('name', 'asc')
+            ->limit(10)
+            ->get();
+        $this->formatUsers($users);
+
+        return response()->json($users);
+    }
+    public function formatUsers(&$users)
+    {
+        //formatear usuarios para mostrar en la busqueda
+        //agregar is_online y avatar_url
+        //agregar is_group false
+        //agregar unread_count
+        foreach ($users as $user) {
+            $user->is_online = $user->isOnline();
+            //agregar avatar
+            $user->avatar = $user->getAvatarUrlAttribute();
+            $user->is_group = false;
+            $user->unread_count = $user->conversations?->sum('unread_count') ?? 0;
+            //unset($user->email);
+            unset($user->phone);
         }
     }
 
