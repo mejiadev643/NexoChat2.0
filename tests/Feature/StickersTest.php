@@ -21,8 +21,6 @@ class StickersTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rQAAAABJRU5ErkJggg==';
-
     private const GIF_BASE64 = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
     public function test_sticker_migrations_are_reversible(): void
@@ -32,14 +30,19 @@ class StickersTest extends TestCase
         foreach (['id', 'user_id', 'name', 'created_at', 'updated_at'] as $column) {
             $this->assertTrue(Schema::hasColumn('sticker_collections', $column), 'sticker_collections.'.$column);
         }
-        foreach (['id', 'user_id', 'sticker_collection_id', 'storage_key', 'mime_type', 'size_bytes', 'is_favorite', 'created_at', 'updated_at'] as $column) {
+        foreach (['id', 'user_id', 'sticker_collection_id', 'storage_key', 'mime_type', 'size_bytes', 'width', 'height', 'is_favorite', 'created_at', 'updated_at'] as $column) {
             $this->assertTrue(Schema::hasColumn('stickers', $column), 'stickers.'.$column);
         }
         $this->assertTrue(Schema::hasColumn('messages', 'sticker_id'));
 
+        $addDimensions = require database_path('migrations/2026_12_14_000005_add_dimensions_to_stickers_table.php');
         $addStickerId = require database_path('migrations/2026_12_14_000003_add_sticker_id_to_messages.php');
         $createStickers = require database_path('migrations/2026_12_14_000002_create_stickers_table.php');
         $createCollections = require database_path('migrations/2026_12_14_000001_create_sticker_collections_table.php');
+
+        $addDimensions->down();
+        $this->assertFalse(Schema::hasColumn('stickers', 'width'));
+        $this->assertFalse(Schema::hasColumn('stickers', 'height'));
 
         $addStickerId->down();
         $this->assertFalse(Schema::hasColumn('messages', 'sticker_id'));
@@ -54,8 +57,11 @@ class StickersTest extends TestCase
         $createCollections->up();
         $createStickers->up();
         $addStickerId->up();
+        $addDimensions->up();
         $this->assertTrue(Schema::hasTable('sticker_collections'));
         $this->assertTrue(Schema::hasTable('stickers'));
+        $this->assertTrue(Schema::hasColumn('stickers', 'width'));
+        $this->assertTrue(Schema::hasColumn('stickers', 'height'));
         $this->assertTrue(Schema::hasColumn('messages', 'sticker_id'));
     }
 
@@ -75,6 +81,8 @@ class StickersTest extends TestCase
         $response->assertExactJson([
             'id' => $id,
             'image_url' => '/api/stickers/'.$id.'/image',
+            'width' => 1,
+            'height' => 1,
             'is_favorite' => true,
             'collection_id' => null,
         ]);
@@ -84,6 +92,8 @@ class StickersTest extends TestCase
         $this->assertSame($user->id, $sticker->user_id);
         $this->assertSame('image/png', $sticker->mime_type);
         $this->assertSame(strlen($png), $sticker->size_bytes);
+        $this->assertSame(1, $sticker->width);
+        $this->assertSame(1, $sticker->height);
         $this->assertTrue($sticker->is_favorite);
         $this->assertStringStartsWith('stickers/', $sticker->storage_key);
         $this->assertStringEndsWith('.png', $sticker->storage_key);
@@ -166,6 +176,215 @@ class StickersTest extends TestCase
             'image' => UploadedFile::fake()->createWithContent('falso.gif', 'esto no es un gif'),
         ])->assertUnprocessable()->assertJsonValidationErrors('image');
         $this->assertSame(2, Sticker::count());
+    }
+
+    public function test_upload_accepts_4_4_9_16_and_16_9_png_with_real_dimensions(): void
+    {
+        Storage::fake('local');
+        $user = User::factory()->create();
+
+        // Cuadrado 4:4 (512×512).
+        $square = $this->actingAs($user)->post('/api/stickers', [
+            'image' => UploadedFile::fake()->createWithContent('cuadrado.png', $this->pngBytes(512, 512)),
+        ])->assertCreated();
+        $squareId = $square->json('id');
+        $square->assertExactJson([
+            'id' => $squareId,
+            'image_url' => '/api/stickers/'.$squareId.'/image',
+            'width' => 512,
+            'height' => 512,
+            'is_favorite' => false,
+            'collection_id' => null,
+        ]);
+        $this->assertDatabaseHas('stickers', [
+            'id' => $squareId,
+            'mime_type' => 'image/png',
+            'width' => 512,
+            'height' => 512,
+        ]);
+
+        // Vertical 9:16 (360×640).
+        $vertical = $this->actingAs($user)->post('/api/stickers', [
+            'image' => UploadedFile::fake()->createWithContent('vertical.png', $this->pngBytes(360, 640)),
+        ])->assertCreated();
+        $verticalId = $vertical->json('id');
+        $vertical->assertExactJson([
+            'id' => $verticalId,
+            'image_url' => '/api/stickers/'.$verticalId.'/image',
+            'width' => 360,
+            'height' => 640,
+            'is_favorite' => false,
+            'collection_id' => null,
+        ]);
+        $this->assertDatabaseHas('stickers', [
+            'id' => $verticalId,
+            'mime_type' => 'image/png',
+            'width' => 360,
+            'height' => 640,
+        ]);
+
+        // Horizontal 16:9 (640×360).
+        $horizontal = $this->actingAs($user)->post('/api/stickers', [
+            'image' => UploadedFile::fake()->createWithContent('horizontal.png', $this->pngBytes(640, 360)),
+        ])->assertCreated();
+        $horizontalId = $horizontal->json('id');
+        $horizontal->assertExactJson([
+            'id' => $horizontalId,
+            'image_url' => '/api/stickers/'.$horizontalId.'/image',
+            'width' => 640,
+            'height' => 360,
+            'is_favorite' => false,
+            'collection_id' => null,
+        ]);
+        $this->assertDatabaseHas('stickers', [
+            'id' => $horizontalId,
+            'mime_type' => 'image/png',
+            'width' => 640,
+            'height' => 360,
+        ]);
+        $this->assertSame(3, Sticker::count());
+        $this->assertCount(3, Storage::disk('local')->allFiles('stickers'));
+    }
+
+    public function test_upload_rejects_invalid_proportion_with_clear_message_and_no_orphans(): void
+    {
+        Storage::fake('local');
+        $user = User::factory()->create();
+
+        foreach ([[400, 300], [300, 400]] as [$width, $height]) {
+            $response = $this->actingAs($user)->post('/api/stickers', [
+                'image' => UploadedFile::fake()->createWithContent('invalida.png', $this->pngBytes($width, $height)),
+            ])->assertUnprocessable()
+                ->assertJsonValidationErrors('image')
+                ->assertJsonPath('errors.image.0', 'Usa una imagen con proporción 4:4, 9:16 o 16:9.');
+            $this->assertSame('Error de validación', $response->json('message'));
+        }
+
+        $this->assertSame(0, Sticker::count());
+        $this->assertCount(0, Storage::disk('local')->allFiles('stickers'));
+    }
+
+    public function test_dimensions_are_serialized_in_library_messages_and_events_with_legacy_null(): void
+    {
+        Storage::fake('local');
+        [$group, $creator, $member, $outsider] = $this->makeGroup();
+        $verticalId = $this->actingAs($creator)->post('/api/stickers', [
+            'image' => UploadedFile::fake()->createWithContent('alta.png', $this->pngBytes(360, 640)),
+            'is_favorite' => true,
+        ])->assertCreated()->json('id');
+
+        // Sticker antiguo sin dimensiones guardadas: se serializa con null.
+        $legacy = Sticker::create([
+            'user_id' => $creator->id,
+            'storage_key' => 'stickers/'.Str::uuid().'.png',
+            'mime_type' => 'image/png',
+            'size_bytes' => 10,
+            'is_favorite' => true,
+        ]);
+
+        $library = $this->actingAs($creator)->getJson('/api/stickers')->assertOk();
+        $favorites = collect($library->json('favorites'))->keyBy('id');
+        $this->assertSame(360, $favorites[$verticalId]['width']);
+        $this->assertSame(640, $favorites[$verticalId]['height']);
+        $this->assertNull($favorites[$legacy->id]['width']);
+        $this->assertNull($favorites[$legacy->id]['height']);
+        $this->assertStringNotContainsString('storage_key', (string) $library->getContent());
+
+        Event::fake([MessageSent::class, NewMessageNotification::class]);
+        $expectedSummary = [
+            'id' => $verticalId,
+            'image_url' => '/api/stickers/'.$verticalId.'/image',
+            'width' => 360,
+            'height' => 640,
+        ];
+        $response = $this->actingAs($creator)->postJson('/api/conversations/'.$group->id.'/messages', [
+            'sticker_id' => $verticalId,
+        ])->assertCreated()->assertJsonPath('sticker', $expectedSummary);
+        $messageId = $response->json('id');
+
+        Event::assertDispatched(MessageSent::class, function (MessageSent $event) use ($messageId, $expectedSummary) {
+            $payload = $event->broadcastWith();
+
+            return $payload['message']['id'] === $messageId
+                && $payload['message']['sticker'] === $expectedSummary
+                && !str_contains(json_encode($payload), 'storage_key');
+        });
+        Event::assertDispatched(NewMessageNotification::class, function (NewMessageNotification $event) use ($messageId, $member, $expectedSummary) {
+            $payload = $event->broadcastWith();
+
+            return $event->recipientId === $member->id
+                && $payload['message']['id'] === $messageId
+                && $payload['message']['sticker'] === $expectedSummary
+                && !str_contains(json_encode($payload), 'storage_key');
+        });
+
+        $history = $this->actingAs($member)->getJson('/api/conversations/'.$group->id.'/messages')->assertOk();
+        $historyMessage = collect($history->json())->firstWhere('id', $messageId);
+        $this->assertSame($expectedSummary, $historyMessage['sticker']);
+        $this->assertNotNull($outsider->id);
+    }
+
+    public function test_copy_preserves_dimensions_and_rejects_invalid_proportion_without_orphans(): void
+    {
+        Storage::fake('local');
+        $owner = User::factory()->create();
+        $verticalId = $this->actingAs($owner)->post('/api/stickers', [
+            'image' => UploadedFile::fake()->createWithContent('alta.png', $this->pngBytes(360, 640)),
+        ])->assertCreated()->json('id');
+
+        $copyResponse = $this->actingAs($owner)
+            ->postJson('/api/stickers/'.$verticalId.'/copy')
+            ->assertCreated()
+            ->assertJsonPath('width', 360)
+            ->assertJsonPath('height', 640);
+        $copy = Sticker::findOrFail($copyResponse->json('id'));
+        $source = Sticker::findOrFail($verticalId);
+        $this->assertSame(360, $copy->width);
+        $this->assertSame(640, $copy->height);
+        $this->assertSame($source->width, $copy->width);
+        $this->assertSame($source->height, $copy->height);
+        $this->assertNotSame($source->storage_key, $copy->storage_key);
+        Storage::disk('local')->assertExists($copy->storage_key);
+
+        // Horizontal 16:9 (640×360): la copia conserva dimensiones y proporción.
+        $horizontalId = $this->actingAs($owner)->post('/api/stickers', [
+            'image' => UploadedFile::fake()->createWithContent('horizontal.png', $this->pngBytes(640, 360)),
+        ])->assertCreated()->json('id');
+        $horizontalCopyResponse = $this->actingAs($owner)
+            ->postJson('/api/stickers/'.$horizontalId.'/copy')
+            ->assertCreated()
+            ->assertJsonPath('width', 640)
+            ->assertJsonPath('height', 360);
+        $horizontalCopy = Sticker::findOrFail($horizontalCopyResponse->json('id'));
+        $horizontalSource = Sticker::findOrFail($horizontalId);
+        $this->assertSame(640, $horizontalCopy->width);
+        $this->assertSame(360, $horizontalCopy->height);
+        $this->assertSame($horizontalSource->width, $horizontalCopy->width);
+        $this->assertSame($horizontalSource->height, $horizontalCopy->height);
+        $this->assertNotSame($horizontalSource->storage_key, $horizontalCopy->storage_key);
+        Storage::disk('local')->assertExists($horizontalCopy->storage_key);
+
+        // Sticker heredado con proporción inválida: 422 y sin copia ni archivo nuevos.
+        $invalidKey = 'stickers/'.Str::uuid().'.png';
+        $invalidPng = $this->pngBytes(400, 300);
+        Storage::disk('local')->put($invalidKey, $invalidPng);
+        $invalid = Sticker::create([
+            'user_id' => $owner->id,
+            'storage_key' => $invalidKey,
+            'mime_type' => 'image/png',
+            'size_bytes' => strlen($invalidPng),
+            'is_favorite' => false,
+        ]);
+        $countBefore = Sticker::count();
+        $filesBefore = count(Storage::disk('local')->allFiles('stickers'));
+
+        $this->actingAs($owner)->postJson('/api/stickers/'.$invalid->id.'/copy')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('sticker')
+            ->assertJsonPath('errors.sticker.0', 'Usa una imagen con proporción 4:4, 9:16 o 16:9.');
+
+        $this->assertSame($countBefore, Sticker::count());
+        $this->assertSame($filesBefore, count(Storage::disk('local')->allFiles('stickers')));
     }
 
     public function test_collections_are_unique_per_user_and_ownership_is_enforced(): void
@@ -263,6 +482,8 @@ class StickersTest extends TestCase
         $this->assertSame([
             'id' => $favoriteInCollection,
             'image_url' => '/api/stickers/'.$favoriteInCollection.'/image',
+            'width' => 1,
+            'height' => 1,
             'is_favorite' => true,
             'collection_id' => $collectionId,
         ], $payload['favorites'][0]);
@@ -290,6 +511,8 @@ class StickersTest extends TestCase
             ->assertExactJson([
                 'id' => $stickerId,
                 'image_url' => '/api/stickers/'.$stickerId.'/image',
+                'width' => 1,
+                'height' => 1,
                 'is_favorite' => true,
                 'collection_id' => null,
             ]);
@@ -331,6 +554,8 @@ class StickersTest extends TestCase
         $ownCopy->assertExactJson([
             'id' => $ownCopyId,
             'image_url' => '/api/stickers/'.$ownCopyId.'/image',
+            'width' => 1,
+            'height' => 1,
             'is_favorite' => true,
             'collection_id' => $collection->id,
         ]);
@@ -432,9 +657,11 @@ class StickersTest extends TestCase
             ->assertJsonPath('sticker', [
                 'id' => $sticker->id,
                 'image_url' => '/api/stickers/'.$sticker->id.'/image',
+                'width' => 1,
+                'height' => 1,
             ]);
         $messageId = $response->json('id');
-        $this->assertSame(['id', 'image_url'], array_keys($response->json('sticker')));
+        $this->assertSame(['id', 'image_url', 'width', 'height'], array_keys($response->json('sticker')));
         $this->assertStringNotContainsString('storage_key', (string) $response->getContent());
         $this->assertStringNotContainsString($sticker->storage_key, (string) $response->getContent());
         $this->assertDatabaseHas('messages', [
@@ -456,6 +683,8 @@ class StickersTest extends TestCase
                 && $payload['message']['sticker'] === [
                     'id' => $sticker->id,
                     'image_url' => '/api/stickers/'.$sticker->id.'/image',
+                    'width' => 1,
+                    'height' => 1,
                 ]
                 && !str_contains(json_encode($payload), 'storage_key')
                 && !str_contains(json_encode($payload), $sticker->storage_key);
@@ -469,6 +698,8 @@ class StickersTest extends TestCase
                 && $payload['message']['sticker'] === [
                     'id' => $sticker->id,
                     'image_url' => '/api/stickers/'.$sticker->id.'/image',
+                    'width' => 1,
+                    'height' => 1,
                 ]
                 && !str_contains(json_encode($payload), 'storage_key')
                 && !str_contains(json_encode($payload), $sticker->storage_key);
@@ -480,6 +711,8 @@ class StickersTest extends TestCase
         $this->assertSame([
             'id' => $sticker->id,
             'image_url' => '/api/stickers/'.$sticker->id.'/image',
+            'width' => 1,
+            'height' => 1,
         ], $payload['sticker']);
         $this->assertStringNotContainsString($sticker->storage_key, (string) $list->getContent());
 
@@ -648,6 +881,8 @@ class StickersTest extends TestCase
             'storage_key' => $key,
             'mime_type' => 'image/png',
             'size_bytes' => strlen($png),
+            'width' => 1,
+            'height' => 1,
             'is_favorite' => false,
         ], $attributes));
     }
@@ -659,12 +894,23 @@ class StickersTest extends TestCase
         ], $extra));
     }
 
-    private function pngBytes(): string
+    /**
+     * Genera un PNG RGB real con las dimensiones indicadas (IHDR + IDAT comprimido con zlib).
+     */
+    private function pngBytes(int $width = 1, int $height = 1): string
     {
-        $bytes = base64_decode(self::PNG_BASE64, true);
-        $this->assertIsString($bytes);
+        $chunk = static function (string $type, string $data): string {
+            return pack('N', strlen($data)).$type.$data.pack('N', crc32($type.$data));
+        };
 
-        return $bytes;
+        $row = "\x00".str_repeat("\xff\xff\xff", $width);
+        $raw = str_repeat($row, $height);
+        $ihdr = pack('NNCCCCC', $width, $height, 8, 2, 0, 0, 0);
+
+        return "\x89PNG\r\n\x1a\n"
+            .$chunk('IHDR', $ihdr)
+            .$chunk('IDAT', gzcompress($raw, 9))
+            .$chunk('IEND', '');
     }
 
     private function gifBytes(): string

@@ -2,13 +2,16 @@
 
 namespace App\Http\Controllers;
 
+use App\Events\MessageEdited;
 use App\Events\MessageRead;
 use App\Events\MessageSent;
+use App\Events\MessageViewed;
 use App\Events\NewMessageNotification;
 use App\Jobs\FetchLinkPreview;
 use App\Models\Conversation;
 use App\Models\ConversationParticipant;
 use App\Models\Message;
+use App\Models\MessageView;
 use App\Models\Sticker;
 use App\Models\User;
 use App\Support\AvatarUrls;
@@ -16,6 +19,7 @@ use App\Support\LinkPreviewFetcher;
 use App\Support\MediaMimeDetector;
 use App\Support\MessagePresenter;
 use App\Support\MessageReactions;
+use App\Support\ViewToken;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -76,6 +80,7 @@ class ChatController extends Controller
                 'latestMessage.replyTo.user',
                 'latestMessage.replyTo.deletedByUsers',
                 'latestMessage.mentions.user',
+                'latestMessage.views',
                 'pinnedMessage.message.user',
                 'pinnedMessage.message.attachment',
                 'pinnedMessage.message.sticker',
@@ -83,6 +88,7 @@ class ChatController extends Controller
                 'pinnedMessage.message.replyTo.user',
                 'pinnedMessage.message.replyTo.deletedByUsers',
                 'pinnedMessage.message.mentions.user',
+                'pinnedMessage.message.views',
             ])
             ->withCount(['messages as unread_count' => function ($query) use ($user) {
                 $query->where('user_id', '!=', $user->id)
@@ -129,7 +135,7 @@ class ChatController extends Controller
     #[OA\Get(
         path: '/api/conversations/{conversationId}/messages',
         summary: 'Listar mensajes',
-        description: 'Devuelve mensajes visibles en orden ascendente por `id`. Sin `before_id` retorna los últimos `limit` (máximo 50, por defecto 50), actualiza last_read_at y emite MessageRead. Con `before_id` retorna hasta `limit` mensajes con id menor al indicado, sin modificar last_read_at; responde 404 si el mensaje de referencia no existe, no pertenece a la conversación o está oculto para el usuario.',
+        description: 'Devuelve mensajes visibles en orden ascendente por `id`. Sin `before_id` retorna los últimos `limit` (máximo 50, por defecto 50), actualiza last_read_at y emite MessageRead. Con `before_id` retorna hasta `limit` mensajes con id menor al indicado, sin modificar last_read_at; responde 404 si el mensaje de referencia no existe, no pertenece a la conversación o está oculto para el usuario. Los mensajes view_once se serializan con content "", attachment null, sticker null, link_preview null, view_once true y viewed según el visor; sus citas tienen excerpt "".',
         tags: ['Mensajes'],
         parameters: [
             new OA\Parameter(
@@ -204,14 +210,14 @@ class ChatController extends Controller
             // Paginación por cursor de ID: sin solapes ni omisiones y ascendente.
             $messages = $visible
                 ->where('id', '<', $beforeId)
-                ->with(['user', 'attachment', 'sticker', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
+                ->with(['user', 'attachment', 'sticker', 'views', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
                 ->orderByDesc('id')->limit($limit)->get()->reverse()->values();
         } else {
             $this->persistRead($conversation, $user->id);
             // Orden por ID, igual que el cursor `before_id`, para que una
             // `created_at` retroactiva no rompa la continuidad del historial.
             $messages = $visible
-                ->with(['user', 'attachment', 'sticker', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
+                ->with(['user', 'attachment', 'sticker', 'views', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
                 ->orderByDesc('id')->limit($limit)->get()->reverse()->values();
         }
 
@@ -230,7 +236,7 @@ class ChatController extends Controller
     #[OA\Post(
         path: '/api/conversations/{conversationId}/messages',
         summary: 'Enviar mensaje',
-        description: 'Crea texto JSON, un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes o un mensaje de sticker con `sticker_id`. `sticker_id` es exclusivo: no se puede combinar con content, caption ni adjunto (422) y el sticker debe pertenecer al emisor (422 si es ajeno); se guarda como type `sticker` con content vacío y `sticker: {id, image_url}` en la serialización. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, sticker {id,image_url}, menciones {id,name} y unread_count calculado en servidor.',
+        description: 'Crea texto JSON, un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes o un mensaje de sticker con `sticker_id`. `sticker_id` es exclusivo: no se puede combinar con content, caption ni adjunto (422) y el sticker debe pertenecer al emisor (422 si es ajeno); se guarda como type `sticker` con content vacío y `sticker: {id, image_url}` en la serialización. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Con `view_once: true` (JSON o multipart) se permite texto (`content`/`caption`), una imagen JPEG/PNG/WebP o ambos; se rechazan otros adjuntos, `sticker_id` o mensaje vacío (422) y se guarda `view_once=true` con type `text` o `image`. Los mensajes view_once nunca exponen content, attachment ni sticker en REST ni eventos (content "", attachment null, sticker null, view_once true); tampoco generan vista previa. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, sticker {id,image_url}, menciones {id,name}, view_once/viewed/edited_at y unread_count calculado en servidor.',
         tags: ['Mensajes'],
         parameters: [
             new OA\Parameter(
@@ -248,6 +254,7 @@ class ChatController extends Controller
                     new OA\Property(property: 'content', type: 'string', maxLength: 1000, example: 'Hola, ¿cómo estás?', description: 'Texto del mensaje (o vacío/ausente cuando se envía sticker_id).'),
                     new OA\Property(property: 'sticker_id', type: 'integer', minimum: 1, nullable: true, description: 'Sticker propio a enviar. Exclusivo: sin content, caption ni adjunto; responde 422 si se combina o el sticker es ajeno. El servidor guarda type=sticker y content="".'),
                     new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio'], description: 'Sólo sin adjunto ni sticker. `audio` y `sticker` sin archivo/sticker_id responden 422; con adjunto o sticker_id el tipo se deriva en servidor y este campo se ignora.'),
+                    new OA\Property(property: 'view_once', type: 'boolean', default: false, description: 'Si es true, envía un mensaje de una sola vez (texto y/o una imagen JPEG/PNG/WebP).'),
                     new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
                     new OA\Property(property: 'mentions', type: 'array', maxItems: 100, description: 'Opcional. IDs de miembros actuales del grupo a mencionar; se deduplican, no pueden incluir al autor y sólo se aceptan en grupos (en directas responde 422).', items: new OA\Items(type: 'integer')),
                 ])),
@@ -255,6 +262,7 @@ class ChatController extends Controller
                     new OA\Property(property: 'attachment', type: 'string', format: 'binary'),
                     new OA\Property(property: 'sticker_id', type: 'integer', minimum: 1, nullable: true, description: 'Sticker propio a enviar; exclusivo y sin adjunto ni caption.'),
                     new OA\Property(property: 'caption', type: 'string', maxLength: 1000, nullable: true, description: 'Texto opcional del mensaje.'),
+                    new OA\Property(property: 'view_once', type: 'boolean', default: false, description: 'Si es true, envía un mensaje de una sola vez (texto y/o una imagen JPEG/PNG/WebP).'),
                     new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
                     new OA\Property(property: 'mentions', type: 'array', maxItems: 100, description: 'Opcional. IDs de miembros actuales del grupo a mencionar; se deduplican, no pueden incluir al autor y sólo se aceptan en grupos (en directas responde 422).', items: new OA\Items(type: 'integer')),
                 ])),
@@ -270,7 +278,7 @@ class ChatController extends Controller
             new OA\Response(response: 403, description: 'El usuario no participa en la conversación'),
             new OA\Response(
                 response: 422,
-                description: 'Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100, menciones en conversación directa, sticker_id combinado con texto/adjunto o sticker ajeno/inexistente',
+                description: 'Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100, menciones en conversación directa, sticker_id combinado con texto/adjunto o sticker ajeno/inexistente, o view_once vacío, con sticker u otro adjunto distinto de imagen',
                 content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
             ),
         ],
@@ -279,14 +287,25 @@ class ChatController extends Controller
     public function sendMessage(Request $request, $conversationId)
     {
         $hasAttachment = $request->hasFile('attachment');
+        // En multipart `view_once` llega como texto ("true"/"1"); se normaliza a
+        // booleano antes de validar (un valor inválido queda null y falla `boolean`).
+        if ($request->exists('view_once') && !is_bool($request->input('view_once'))) {
+            $request->merge([
+                'view_once' => filter_var($request->input('view_once'), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE),
+            ]);
+        }
+        $isViewOnce = $request->boolean('view_once');
         // `sticker_id` es exclusivo: no se combina con content, caption ni adjunto.
         $hasSticker = $request->exists('sticker_id')
             && $request->input('sticker_id') !== null
             && $request->input('sticker_id') !== '';
         $validator = Validator::make($request->all(), [
             'sticker_id' => 'sometimes|nullable|integer|min:1',
-            'content' => $hasSticker || $hasAttachment ? 'prohibited' : 'nullable|string|max:1000',
-            'caption' => $hasSticker ? 'prohibited' : ($hasAttachment ? 'sometimes|nullable|string|max:1000' : 'prohibited'),
+            'view_once' => 'sometimes|boolean',
+            // Los mensajes view_once admiten content o caption indistintamente;
+            // el resto conserva las reglas previas de exclusividad.
+            'content' => $hasSticker || ($hasAttachment && !$isViewOnce) ? 'prohibited' : 'nullable|string|max:1000',
+            'caption' => $hasSticker ? 'prohibited' : (($hasAttachment || $isViewOnce) ? 'sometimes|nullable|string|max:1000' : 'prohibited'),
             'type' => 'sometimes|in:text,image,video,file,audio,sticker',
             'file_path' => 'prohibited',
             'reply_to_message_id' => 'sometimes|nullable|integer|exists:messages,id',
@@ -296,6 +315,13 @@ class ChatController extends Controller
         ]);
         if ($validator->fails()) return response()->json(['message' => 'Error de validación', 'errors' => $validator->errors()], 422);
         $data = $validator->validated();
+        // view_once no admite stickers.
+        if ($isViewOnce && $hasSticker) {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['view_once' => ['Un mensaje de una sola vez no puede incluir un sticker.']],
+            ], 422);
+        }
         // Exclusividad defensiva por si el cliente envía texto vacío o archivos extra.
         if ($hasSticker) {
             foreach (['content', 'caption'] as $field) {
@@ -314,10 +340,17 @@ class ChatController extends Controller
             }
         }
         // El adjunto usa caption opcional; los mensajes JSON mantienen content;
-        // un mensaje de sticker lleva content vacío.
-        $text = $hasSticker
-            ? ''
-            : trim((string) ($hasAttachment ? ($data['caption'] ?? '') : ($data['content'] ?? '')));
+        // los view_once aceptan texto en content o caption; sticker queda vacío.
+        if ($hasSticker) {
+            $text = '';
+        } elseif ($isViewOnce) {
+            $rawText = $hasAttachment
+                ? ($data['caption'] ?? $data['content'] ?? '')
+                : ($data['content'] ?? $data['caption'] ?? '');
+            $text = trim((string) $rawText);
+        } else {
+            $text = trim((string) ($hasAttachment ? ($data['caption'] ?? '') : ($data['content'] ?? '')));
+        }
         if (!$hasSticker && !$hasAttachment && $text === '') {
             return response()->json(['message' => 'Error de validación', 'errors' => ['content' => ['El mensaje no puede estar vacío.']]], 422);
         }
@@ -368,9 +401,16 @@ class ChatController extends Controller
         $file = $request->file('attachment');
         $attachment = $file ? $this->validatedAttachment($file) : null;
         if ($file && $attachment instanceof \Illuminate\Http\JsonResponse) return $attachment;
+        // view_once sólo admite una imagen JPEG, PNG o WebP (validada por contenido).
+        if ($isViewOnce && $attachment && !in_array($attachment['mime'], ['image/jpeg', 'image/png', 'image/webp'], true)) {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['attachment' => ['Los mensajes de una sola vez sólo admiten una imagen JPEG, PNG o WebP.']],
+            ], 422);
+        }
         $key = null;
         try {
-            $result = DB::transaction(function () use ($data, $text, $file, $attachment, $conversation, $user, $mentionIds, $sticker, &$key) {
+            $result = DB::transaction(function () use ($data, $text, $file, $attachment, $conversation, $user, $mentionIds, $sticker, $isViewOnce, &$key) {
                 // La conversación se bloquea para que la validación de
                 // membresía y la inserción ocurran sobre el mismo estado.
                 $lockedConversation = Conversation::whereKey($conversation->id)->lockForUpdate()->first();
@@ -406,16 +446,19 @@ class ChatController extends Controller
 
                 $messageType = $lockedSticker
                     ? 'sticker'
-                    : ($file
-                        ? (str_starts_with($attachment['mime'], 'image/') ? 'image'
-                            : (str_starts_with($attachment['mime'], 'video/') ? 'video'
-                                : (str_starts_with($attachment['mime'], 'audio/') ? 'audio' : 'file')))
-                        : ($data['type'] ?? 'text'));
+                    : ($isViewOnce
+                        ? ($file ? 'image' : 'text')
+                        : ($file
+                            ? (str_starts_with($attachment['mime'], 'image/') ? 'image'
+                                : (str_starts_with($attachment['mime'], 'video/') ? 'video'
+                                    : (str_starts_with($attachment['mime'], 'audio/') ? 'audio' : 'file')))
+                            : ($data['type'] ?? 'text')));
                 $message = Message::create([
                     'conversation_id' => $lockedConversation->id, 'user_id' => $user->id,
                     'content' => $text, 'type' => $messageType,
                     'reply_to_message_id' => $data['reply_to_message_id'] ?? null,
                     'sticker_id' => $lockedSticker?->id,
+                    'view_once' => $isViewOnce,
                 ]);
                 if ($file) {
                     $key = 'message-attachments/'.Str::uuid().'.'.$attachment['extension'];
@@ -445,15 +488,16 @@ class ChatController extends Controller
 
         if (isset($result['response'])) return $result['response'];
         $message = $result['message'];
-        $message->load(['user', 'attachment', 'sticker', 'replyTo.user', 'replyTo.deletedByUsers', 'mentions.user']);
+        $message->load(['user', 'attachment', 'sticker', 'views', 'replyTo.user', 'replyTo.deletedByUsers', 'mentions.user']);
         event(new MessageSent($message));
         foreach ($conversation->participants()->where('users.id', '!=', $user->id)->get() as $participant) {
             broadcast(new NewMessageNotification($message, $participant->id));
         }
 
         // La vista previa se obtiene en segundo plano después del commit; un
-        // fallo al encolar no invalida el mensaje ya guardado.
-        $previewUrl = LinkPreviewFetcher::extractFirstUrl($text);
+        // fallo al encolar no invalida el mensaje ya guardado. Un mensaje de
+        // una sola vez nunca genera vista previa para no filtrar su contenido.
+        $previewUrl = $isViewOnce ? null : LinkPreviewFetcher::extractFirstUrl($text);
         if ($previewUrl !== null) {
             try {
                 FetchLinkPreview::dispatch((int) $message->id, $previewUrl)->afterCommit();
@@ -608,6 +652,7 @@ class ChatController extends Controller
             'latestMessage.replyTo.user',
             'latestMessage.replyTo.deletedByUsers',
             'latestMessage.mentions.user',
+            'latestMessage.views',
             'pinnedMessage.message.user',
             'pinnedMessage.message.attachment',
             'pinnedMessage.message.sticker',
@@ -615,6 +660,7 @@ class ChatController extends Controller
             'pinnedMessage.message.replyTo.user',
             'pinnedMessage.message.replyTo.deletedByUsers',
             'pinnedMessage.message.mentions.user',
+            'pinnedMessage.message.views',
         ]);
         $viewerId = (int) Auth::id();
         $latestSummaries = MessageReactions::summariesFor(array_values(array_filter([
@@ -766,13 +812,279 @@ class ChatController extends Controller
         return response()->json($this->persistRead($conversation, $user->id));
     }
 
-    #[OA\Get(path: '/api/messages/{messageId}/attachment', summary: 'Descargar adjunto privado', tags: ['Mensajes'], parameters: [new OA\Parameter(name: 'messageId', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))], responses: [new OA\Response(response: 200, description: 'Archivo privado'), new OA\Response(response: 401, description: 'No autenticado'), new OA\Response(response: 403, description: 'No miembro'), new OA\Response(response: 404, description: 'Adjunto no encontrado')], security: [['sessionCookie' => []], ['bearerAuth' => []]])]
-    public function downloadAttachment(int $messageId)
+    /**
+     * Edita el contenido de un mensaje de texto propio dentro de los 5 minutos
+     * posteriores a su creación. Sólo autor, mensaje no view_once, no oculto y
+     * grupo no archivado.
+     */
+    #[OA\Patch(
+        path: '/api/messages/{messageId}',
+        summary: 'Editar mensaje',
+        description: 'Edita el contenido de un mensaje propio de texto dentro de los 5 minutos posteriores a su creación (created_at del servidor). Sólo el autor; no aplica a mensajes view_once, con adjunto/sticker u ocultos; en grupo archivado responde 403. Actualiza content y edited_at y emite message.edited en conversation.{id} después del commit.',
+        tags: ['Mensajes'],
+        parameters: [
+            new OA\Parameter(
+                name: 'messageId',
+                in: 'path',
+                required: true,
+                description: 'ID del mensaje',
+                schema: new OA\Schema(type: 'integer', example: 10)
+            ),
+        ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['content'],
+                properties: [
+                    new OA\Property(property: 'content', type: 'string', minLength: 1, maxLength: 1000, example: 'Texto corregido'),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Mensaje editado serializado',
+                content: new OA\JsonContent(ref: '#/components/schemas/Message')
+            ),
+            new OA\Response(response: 401, description: 'No autenticado'),
+            new OA\Response(response: 403, description: 'No autor, no miembro o grupo archivado'),
+            new OA\Response(response: 404, description: 'Mensaje inexistente u oculto para el usuario'),
+            new OA\Response(response: 422, description: 'Contenido inválido, fuera de plazo, mensaje no de texto o view_once', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
+    public function editMessage(Request $request, int $messageId)
+    {
+        $user = Auth::user();
+        $message = Message::with(['conversation', 'user', 'attachment', 'sticker', 'views'])->find($messageId);
+        if (!$message) return response()->json(['message' => 'Mensaje no encontrado.'], 404);
+        if (MessagePresenter::hiddenFor($message, (int) $user->id)) return response()->json(['message' => 'Mensaje no encontrado.'], 404);
+        if (!$message->conversation || !$message->conversation->isMember((int) $user->id)) return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
+        if ((int) $message->user_id !== (int) $user->id) return response()->json(['message' => 'Sólo puedes editar tus propios mensajes.'], 403);
+        if ($message->conversation->is_group && $message->conversation->archived_at) return response()->json(['message' => 'El grupo está archivado en modo lectura.'], 403);
+        if ($message->view_once) {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['message' => ['Los mensajes de una sola vez no se pueden editar.']],
+            ], 422);
+        }
+        if ($message->type !== 'text') {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['message' => ['Sólo se pueden editar mensajes de texto.']],
+            ], 422);
+        }
+        if (now()->greaterThan($message->created_at->copy()->addMinutes(5))) {
+            return response()->json([
+                'message' => 'El plazo para editar el mensaje ha expirado.',
+                'errors' => ['content' => ['Sólo puedes editar un mensaje dentro de los 5 minutos posteriores a su envío.']],
+            ], 422);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'content' => 'required|string|min:1|max:1000',
+        ]);
+        if ($validator->fails()) return response()->json(['message' => 'Error de validación', 'errors' => $validator->errors()], 422);
+        $content = trim((string) $validator->validated()['content']);
+        if ($content === '') {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['content' => ['El mensaje no puede estar vacío.']],
+            ], 422);
+        }
+
+        try {
+            $result = DB::transaction(function () use ($message, $content) {
+                $lockedMessage = Message::whereKey($message->id)->lockForUpdate()->first();
+                if (!$lockedMessage) {
+                    return response()->json(['message' => 'Mensaje no encontrado.'], 404);
+                }
+                // Revalida el plazo con la fila bloqueada para evitar carreras.
+                if ($lockedMessage->created_at->copy()->addMinutes(5)->lt(now())) {
+                    return response()->json([
+                        'message' => 'El plazo para editar el mensaje ha expirado.',
+                        'errors' => ['content' => ['Sólo puedes editar un mensaje dentro de los 5 minutos posteriores a su envío.']],
+                    ], 422);
+                }
+                $lockedMessage->update(['content' => $content, 'edited_at' => now()]);
+                return $lockedMessage;
+            });
+        } catch (\Throwable $exception) {
+            return response()->json(['message' => 'No se pudo editar el mensaje.'], 500);
+        }
+
+        if ($result instanceof \Illuminate\Http\JsonResponse) return $result;
+        // Recarga desde la base para que edited_at tenga la misma precisión
+        // (segundos) que luego devuelven REST y message.edited.
+        $message = Message::with(['user', 'attachment', 'sticker', 'views', 'deletedByUsers', 'replyTo.user', 'replyTo.deletedByUsers', 'mentions.user'])
+            ->find($result->id);
+        if (!$message) return response()->json(['message' => 'No se pudo editar el mensaje.'], 500);
+        $editedAt = $message->edited_at->toISOString();
+
+        try {
+            event(new MessageEdited((int) $message->conversation_id, (int) $message->id, (string) $message->content, $editedAt));
+        } catch (\Throwable $exception) {
+            Log::warning('No se pudo emitir el evento de edición.', [
+                'message_id' => $message->id,
+                'exception' => $exception::class,
+            ]);
+        }
+
+        $reactions = MessageReactions::summariesFor([$message->id], (int) $user->id)[$message->id] ?? [];
+        return response()->json($this->messageData($message, (int) $user->id, $reactions));
+    }
+
+    /**
+     * Revela una única vez el contenido de un mensaje view_once a un destinatario
+     * miembro. Inserta la vista en transacción con lock y devuelve el token
+     * firmado para descargar el adjunto si existe.
+     */
+    #[OA\Post(
+        path: '/api/messages/{messageId}/view',
+        summary: 'Ver mensaje de una sola vez',
+        description: 'Marca como visto un mensaje view_once para el usuario autenticado y devuelve una única vez { content, attachment }. Requiere membresía; el autor responde 403; un mensaje no view_once o ya visto responde 422. Si hay adjunto, devuelve un view_token firmado (HMAC con APP_KEY) que vincula mensaje, usuario y expiración (~120 s) para GET /api/messages/{messageId}/attachment. Emite message.viewed en conversation.{id} sin identidad del lector.',
+        tags: ['Mensajes'],
+        parameters: [
+            new OA\Parameter(
+                name: 'messageId',
+                in: 'path',
+                required: true,
+                description: 'ID del mensaje',
+                schema: new OA\Schema(type: 'integer', example: 10)
+            ),
+        ],
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Contenido revelado una sola vez',
+                content: new OA\JsonContent(ref: '#/components/schemas/MessageViewResponse')
+            ),
+            new OA\Response(response: 401, description: 'No autenticado'),
+            new OA\Response(response: 403, description: 'No miembro o autor del mensaje'),
+            new OA\Response(response: 404, description: 'Mensaje inexistente u oculto'),
+            new OA\Response(response: 422, description: 'Mensaje no view_once o ya visto', content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
+    public function viewMessage(int $messageId)
+    {
+        $user = Auth::user();
+        $message = Message::with(['conversation', 'attachment'])->find($messageId);
+        if (!$message) return response()->json(['message' => 'Mensaje no encontrado.'], 404);
+        if (!$message->conversation || !$message->conversation->isMember((int) $user->id)) return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
+        if ((int) $message->user_id === (int) $user->id) return response()->json(['message' => 'El autor no puede ver un mensaje de una sola vez.'], 403);
+        if (MessagePresenter::hiddenFor($message, (int) $user->id)) return response()->json(['message' => 'Mensaje no encontrado.'], 404);
+        if (!$message->view_once) {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['message' => ['El mensaje no es de una sola vez.']],
+            ], 422);
+        }
+
+        try {
+            $result = DB::transaction(function () use ($message, $user) {
+                // Bloquea el mensaje para serializar dos /view concurrentes.
+                $locked = Message::whereKey($message->id)->lockForUpdate()->first();
+                if (!$locked) {
+                    return ['response' => response()->json(['message' => 'Mensaje no encontrado.'], 404)];
+                }
+                if (!$locked->view_once) {
+                    return ['response' => response()->json([
+                        'message' => 'Error de validación',
+                        'errors' => ['message' => ['El mensaje no es de una sola vez.']],
+                    ], 422)];
+                }
+                if (MessageView::where('message_id', $locked->id)->where('user_id', $user->id)->exists()) {
+                    return ['response' => response()->json(['message' => 'Este mensaje ya fue visto.'], 422)];
+                }
+
+                MessageView::create([
+                    'message_id' => $locked->id,
+                    'user_id' => $user->id,
+                    'viewed_at' => now(),
+                ]);
+
+                $locked->load('attachment');
+                $attachment = null;
+                if ($locked->attachment) {
+                    $attachment = [
+                        'name' => $locked->attachment->original_name,
+                        'mime_type' => $locked->attachment->mime_type,
+                        'size_bytes' => $locked->attachment->size_bytes,
+                        'view_token' => ViewToken::issue((int) $locked->id, (int) $user->id),
+                    ];
+                }
+
+                return [
+                    'content' => (string) $locked->content,
+                    'attachment' => $attachment,
+                ];
+            });
+        } catch (\Illuminate\Database\QueryException $exception) {
+            // La clave única evita duplicados incluso ante carreras externas.
+            if (MessageView::where('message_id', $message->id)->where('user_id', $user->id)->exists()) {
+                return response()->json(['message' => 'Este mensaje ya fue visto.'], 422);
+            }
+            return response()->json(['message' => 'No se pudo marcar el mensaje como visto.'], 500);
+        } catch (\Throwable $exception) {
+            return response()->json(['message' => 'No se pudo marcar el mensaje como visto.'], 500);
+        }
+
+        if (isset($result['response'])) return $result['response'];
+
+        try {
+            event(new MessageViewed((int) $message->conversation_id, (int) $message->id));
+        } catch (\Throwable $exception) {
+            Log::warning('No se pudo emitir el evento de vista única.', [
+                'message_id' => $message->id,
+                'exception' => $exception::class,
+            ]);
+        }
+
+        return response()->json([
+            'content' => $result['content'],
+            'attachment' => $result['attachment'],
+        ]);
+    }
+
+    #[OA\Get(
+        path: '/api/messages/{messageId}/attachment',
+        summary: 'Descargar adjunto privado',
+        description: 'Descarga un adjunto privado requiriendo sesión y membresía. Para mensajes view_once el autor responde 403 y se exige un view_token válido (HMAC, vigente ~120 s) emitido por POST /api/messages/{messageId}/view para ese mensaje y usuario; si falta, es inválido o expiró responde 403. El resto de mensajes funciona igual que antes.',
+        tags: ['Mensajes'],
+        parameters: [
+            new OA\Parameter(name: 'messageId', in: 'path', required: true, schema: new OA\Schema(type: 'integer')),
+            new OA\Parameter(
+                name: 'view_token',
+                in: 'query',
+                required: false,
+                description: 'Token firmado devuelto por /view; obligatorio y vigente para adjuntos de mensajes view_once.',
+                schema: new OA\Schema(type: 'string')
+            ),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Archivo privado'),
+            new OA\Response(response: 401, description: 'No autenticado'),
+            new OA\Response(response: 403, description: 'No miembro, autor de view_once o token inválido/expirado'),
+            new OA\Response(response: 404, description: 'Adjunto no encontrado'),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
+    public function downloadAttachment(Request $request, int $messageId)
     {
         $user = Auth::user();
         $message = Message::with(['attachment', 'conversation'])->findOrFail($messageId);
         if (!$message->conversation->isMember($user->id)) return response()->json(['message' => 'No tienes acceso a este archivo.'], 403);
         if ($message->isDeletedBy($user->id) || !$message->attachment) return response()->json(['message' => 'Archivo no encontrado.'], 404);
+        if ($message->view_once) {
+            if ((int) $message->user_id === (int) $user->id) {
+                return response()->json(['message' => 'El autor no puede descargar un adjunto de una sola vez.'], 403);
+            }
+            $token = $request->query('view_token');
+            if (!is_string($token) || !ViewToken::verify($token, (int) $message->id, (int) $user->id)) {
+                return response()->json(['message' => 'Token de vista inválido o expirado.'], 403);
+            }
+        }
         $disk = Storage::disk('local');
         if (!$disk->exists($message->attachment->storage_key)) return response()->json(['message' => 'Archivo no encontrado.'], 404);
         return $disk->download($message->attachment->storage_key, $message->attachment->original_name, [
@@ -818,7 +1130,7 @@ class ChatController extends Controller
         if (!$message->conversation->isMember($user->id)) {
             return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
         }
-        if ($message->isDeletedBy($user->id)) {
+        if ($message->isDeletedBy($user->id) || $message->view_once) {
             return response()->json(['message' => 'Imagen no encontrada.'], 404);
         }
 

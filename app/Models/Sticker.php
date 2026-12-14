@@ -14,6 +14,8 @@ class Sticker extends Model
         'storage_key',
         'mime_type',
         'size_bytes',
+        'width',
+        'height',
         'is_favorite',
     ];
 
@@ -23,6 +25,8 @@ class Sticker extends Model
     protected $casts = [
         'is_favorite' => 'boolean',
         'size_bytes' => 'integer',
+        'width' => 'integer',
+        'height' => 'integer',
     ];
 
     public function user(): BelongsTo

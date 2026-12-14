@@ -698,7 +698,7 @@
                     "Mensajes"
                 ],
                 "summary": "Listar mensajes",
-                "description": "Devuelve mensajes visibles en orden ascendente por `id`. Sin `before_id` retorna los últimos `limit` (máximo 50, por defecto 50), actualiza last_read_at y emite MessageRead. Con `before_id` retorna hasta `limit` mensajes con id menor al indicado, sin modificar last_read_at; responde 404 si el mensaje de referencia no existe, no pertenece a la conversación o está oculto para el usuario.",
+                "description": "Devuelve mensajes visibles en orden ascendente por `id`. Sin `before_id` retorna los últimos `limit` (máximo 50, por defecto 50), actualiza last_read_at y emite MessageRead. Con `before_id` retorna hasta `limit` mensajes con id menor al indicado, sin modificar last_read_at; responde 404 si el mensaje de referencia no existe, no pertenece a la conversación o está oculto para el usuario. Los mensajes view_once se serializan con content \"\", attachment null, sticker null, link_preview null, view_once true y viewed según el visor; sus citas tienen excerpt \"\".",
                 "operationId": "4f7b07b43ed4c4ead7a2faec836a653f",
                 "parameters": [
                     {
@@ -784,7 +784,7 @@
                     "Mensajes"
                 ],
                 "summary": "Enviar mensaje",
-                "description": "Crea texto JSON, un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes o un mensaje de sticker con `sticker_id`. `sticker_id` es exclusivo: no se puede combinar con content, caption ni adjunto (422) y el sticker debe pertenecer al emisor (422 si es ajeno); se guarda como type `sticker` con content vacío y `sticker: {id, image_url}` en la serialización. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, sticker {id,image_url}, menciones {id,name} y unread_count calculado en servidor.",
+                "description": "Crea texto JSON, un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes o un mensaje de sticker con `sticker_id`. `sticker_id` es exclusivo: no se puede combinar con content, caption ni adjunto (422) y el sticker debe pertenecer al emisor (422 si es ajeno); se guarda como type `sticker` con content vacío y `sticker: {id, image_url}` en la serialización. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Con `view_once: true` (JSON o multipart) se permite texto (`content`/`caption`), una imagen JPEG/PNG/WebP o ambos; se rechazan otros adjuntos, `sticker_id` o mensaje vacío (422) y se guarda `view_once=true` con type `text` o `image`. Los mensajes view_once nunca exponen content, attachment ni sticker en REST ni eventos (content \"\", attachment null, sticker null, view_once true); tampoco generan vista previa. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, sticker {id,image_url}, menciones {id,name}, view_once/viewed/edited_at y unread_count calculado en servidor.",
                 "operationId": "dedd0d20b4526994ec05b25ea4903430",
                 "parameters": [
                     {
@@ -827,6 +827,11 @@
                                             "audio"
                                         ]
                                     },
+                                    "view_once": {
+                                        "type": "boolean",
+                                        "description": "Si es true, envía un mensaje de una sola vez (texto y/o una imagen JPEG/PNG/WebP).",
+                                        "default": false
+                                    },
                                     "reply_to_message_id": {
                                         "type": "integer",
                                         "nullable": true
@@ -861,6 +866,11 @@
                                         "description": "Texto opcional del mensaje.",
                                         "nullable": true,
                                         "maxLength": 1000
+                                    },
+                                    "view_once": {
+                                        "type": "boolean",
+                                        "description": "Si es true, envía un mensaje de una sola vez (texto y/o una imagen JPEG/PNG/WebP).",
+                                        "default": false
                                     },
                                     "reply_to_message_id": {
                                         "type": "integer",
@@ -898,7 +908,7 @@
                         "description": "El usuario no participa en la conversación"
                     },
                     "422": {
-                        "description": "Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100, menciones en conversación directa, sticker_id combinado con texto/adjunto o sticker ajeno/inexistente",
+                        "description": "Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100, menciones en conversación directa, sticker_id combinado con texto/adjunto o sticker ajeno/inexistente, o view_once vacío, con sticker u otro adjunto distinto de imagen",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1177,6 +1187,86 @@
                         "bearerAuth": []
                     }
                 ]
+            },
+            "patch": {
+                "tags": [
+                    "Mensajes"
+                ],
+                "summary": "Editar mensaje",
+                "description": "Edita el contenido de un mensaje propio de texto dentro de los 5 minutos posteriores a su creación (created_at del servidor). Sólo el autor; no aplica a mensajes view_once, con adjunto/sticker u ocultos; en grupo archivado responde 403. Actualiza content y edited_at y emite message.edited en conversation.{id} después del commit.",
+                "operationId": "51de5dd00cd207fb10cd8b18eb6a935f",
+                "parameters": [
+                    {
+                        "name": "messageId",
+                        "in": "path",
+                        "description": "ID del mensaje",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 10
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "content": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 1000,
+                                        "example": "Texto corregido"
+                                    }
+                                },
+                                "required": [
+                                    "content"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Mensaje editado serializado",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Message"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No autor, no miembro o grupo archivado"
+                    },
+                    "404": {
+                        "description": "Mensaje inexistente u oculto para el usuario"
+                    },
+                    "422": {
+                        "description": "Contenido inválido, fuera de plazo, mensaje no de texto o view_once",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
             }
         },
         "/api/conversations/{conversationId}/read": {
@@ -1225,12 +1315,74 @@
                 ]
             }
         },
+        "/api/messages/{messageId}/view": {
+            "post": {
+                "tags": [
+                    "Mensajes"
+                ],
+                "summary": "Ver mensaje de una sola vez",
+                "description": "Marca como visto un mensaje view_once para el usuario autenticado y devuelve una única vez { content, attachment }. Requiere membresía; el autor responde 403; un mensaje no view_once o ya visto responde 422. Si hay adjunto, devuelve un view_token firmado (HMAC con APP_KEY) que vincula mensaje, usuario y expiración (~120 s) para GET /api/messages/{messageId}/attachment. Emite message.viewed en conversation.{id} sin identidad del lector.",
+                "operationId": "94c34db1d3dac2106aacb667c331e36f",
+                "parameters": [
+                    {
+                        "name": "messageId",
+                        "in": "path",
+                        "description": "ID del mensaje",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 10
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Contenido revelado una sola vez",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageViewResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No miembro o autor del mensaje"
+                    },
+                    "404": {
+                        "description": "Mensaje inexistente u oculto"
+                    },
+                    "422": {
+                        "description": "Mensaje no view_once o ya visto",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
         "/api/messages/{messageId}/attachment": {
             "get": {
                 "tags": [
                     "Mensajes"
                 ],
                 "summary": "Descargar adjunto privado",
+                "description": "Descarga un adjunto privado requiriendo sesión y membresía. Para mensajes view_once el autor responde 403 y se exige un view_token válido (HMAC, vigente ~120 s) emitido por POST /api/messages/{messageId}/view para ese mensaje y usuario; si falta, es inválido o expiró responde 403. El resto de mensajes funciona igual que antes.",
                 "operationId": "c21a21f02c8ce39e4001373be3cb10b0",
                 "parameters": [
                     {
@@ -1239,6 +1391,15 @@
                         "required": true,
                         "schema": {
                             "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "view_token",
+                        "in": "query",
+                        "description": "Token firmado devuelto por /view; obligatorio y vigente para adjuntos de mensajes view_once.",
+                        "required": false,
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 ],
@@ -1250,7 +1411,7 @@
                         "description": "No autenticado"
                     },
                     "403": {
-                        "description": "No miembro"
+                        "description": "No miembro, autor de view_once o token inválido/expirado"
                     },
                     "404": {
                         "description": "Adjunto no encontrado"
@@ -2264,7 +2425,7 @@
                     "Stickers"
                 ],
                 "summary": "Listar stickers del usuario",
-                "description": "Devuelve los favoritos propios y las colecciones del usuario con sus stickers. Cada sticker expone sólo { id, image_url, is_favorite, collection_id }; image_url es relativo (/api/stickers/{id}/image) o null y nunca se expone la clave de almacenamiento.",
+                "description": "Devuelve los favoritos propios y las colecciones del usuario con sus stickers. Cada sticker expone { id, image_url, width, height, is_favorite, collection_id }; width y height son null en stickers antiguos sin dimensiones guardadas (se tratan como 4:4); image_url es relativo (/api/stickers/{id}/image) o null y nunca se expone la clave de almacenamiento.",
                 "operationId": "be54cc3ecae4c905a6684c32af892fbc",
                 "responses": {
                     "200": {
@@ -2295,7 +2456,7 @@
                     "Stickers"
                 ],
                 "summary": "Crear sticker",
-                "description": "Crea un sticker propio a partir de una imagen JPEG, PNG, WebP o GIF detectada por contenido y de hasta 2,621,440 bytes. La imagen se guarda en disco local privado. collection_id e is_favorite son opcionales; la colección debe pertenecer al usuario autenticado. Devuelve 201 con { id, image_url, is_favorite, collection_id } sin clave de almacenamiento.",
+                "description": "Crea un sticker propio a partir de una imagen JPEG, PNG, WebP o GIF detectada por contenido y de hasta 2,621,440 bytes. Se leen sus dimensiones reales y se exige proporción 4:4 (cuadrado), 9:16 (vertical) o 16:9 (horizontal) con 3 % de tolerancia; otra proporción responde 422 sin guardar archivo ni fila. La imagen se guarda en disco local privado. collection_id e is_favorite son opcionales; la colección debe pertenecer al usuario autenticado. Devuelve 201 con { id, image_url, width, height, is_favorite, collection_id } sin clave de almacenamiento.",
                 "operationId": "2f1f06b29655fb76258373f167e953e8",
                 "requestBody": {
                     "content": {
@@ -2339,7 +2500,7 @@
                         "description": "No autenticado"
                     },
                     "422": {
-                        "description": "Imagen ausente, >2.5 MiB, MIME no permitido o colección ajena",
+                        "description": "Imagen ausente, >2.5 MiB, MIME no permitido, proporción distinta de 4:4, 9:16 o 16:9 o colección ajena",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2500,7 +2661,7 @@
                     "Stickers"
                 ],
                 "summary": "Copiar sticker",
-                "description": "Crea una copia propia del sticker con nueva clave de almacenamiento. Permitido si el sticker es propio o aparece en un mensaje de una conversación de la que el usuario es miembro. collection_id e is_favorite son opcionales y la colección debe ser propia.",
+                "description": "Crea una copia propia del sticker con nueva clave de almacenamiento. Se leen las dimensiones reales del archivo, se valida proporción 4:4, 9:16 o 16:9 (3 % de tolerancia; otra proporción responde 422 sin crear copia) y la copia conserva width y height. Permitido si el sticker es propio o aparece en un mensaje de una conversación de la que el usuario es miembro. collection_id e is_favorite son opcionales y la colección debe ser propia.",
                 "operationId": "1a15d12dbeaa181ed1de45e6ab0c410e",
                 "parameters": [
                     {
@@ -2555,7 +2716,7 @@
                         "description": "Sticker o archivo no encontrado"
                     },
                     "422": {
-                        "description": "Datos inválidos o colección ajena",
+                        "description": "Datos inválidos, proporción distinta de 4:4, 9:16 o 16:9 o colección ajena",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2970,6 +3131,90 @@
                     }
                 }
             },
+            "MessageEditedEvent": {
+                "type": "object",
+                "description": "Evento message.edited emitido después del commit en el canal privado conversation.{id}. Payload exacto { conversation_id, message_id, content, edited_at }.",
+                "properties": {
+                    "conversation_id": {
+                        "type": "integer",
+                        "example": 7
+                    },
+                    "message_id": {
+                        "type": "integer",
+                        "example": 12
+                    },
+                    "content": {
+                        "type": "string",
+                        "example": "Texto corregido"
+                    },
+                    "edited_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                },
+                "required": [
+                    "conversation_id",
+                    "message_id",
+                    "content",
+                    "edited_at"
+                ]
+            },
+            "MessageViewedEvent": {
+                "type": "object",
+                "description": "Evento message.viewed emitido después del commit en el canal privado conversation.{id} al consumir un mensaje de una sola vez. Payload exacto { conversation_id, message_id }; sin identidad del lector.",
+                "properties": {
+                    "conversation_id": {
+                        "type": "integer",
+                        "example": 7
+                    },
+                    "message_id": {
+                        "type": "integer",
+                        "example": 12
+                    }
+                },
+                "required": [
+                    "conversation_id",
+                    "message_id"
+                ]
+            },
+            "MessageViewResponse": {
+                "type": "object",
+                "description": "Contenido revelado una sola vez por POST /api/messages/{messageId}/view. attachment incluye view_token firmado (HMAC con APP_KEY) para descargar el adjunto; null si el mensaje no tiene adjunto.",
+                "properties": {
+                    "content": {
+                        "type": "string",
+                        "example": "Contenido secreto"
+                    },
+                    "attachment": {
+                        "type": "object",
+                        "nullable": true,
+                        "properties": {
+                            "name": {
+                                "type": "string"
+                            },
+                            "mime_type": {
+                                "type": "string"
+                            },
+                            "size_bytes": {
+                                "type": "integer"
+                            },
+                            "view_token": {
+                                "type": "string"
+                            }
+                        },
+                        "required": [
+                            "name",
+                            "mime_type",
+                            "size_bytes",
+                            "view_token"
+                        ]
+                    }
+                },
+                "required": [
+                    "content",
+                    "attachment"
+                ]
+            },
             "ProfileAvatarUploadResponse": {
                 "type": "object",
                 "properties": {
@@ -3110,7 +3355,8 @@
                         "$ref": "#/components/schemas/SafeParticipant"
                     },
                     "excerpt": {
-                        "type": "string"
+                        "type": "string",
+                        "description": "Cadena vacía si el mensaje citado es view_once; nunca revela su contenido."
                     }
                 }
             },
@@ -3368,7 +3614,7 @@
             },
             "StickerSummary": {
                 "type": "object",
-                "description": "Sticker embebido en un mensaje (REST y eventos). Sólo expone id y la URL relativa del endpoint autenticado; nunca la clave de almacenamiento.",
+                "description": "Sticker embebido en un mensaje (REST y eventos). Expone id, la URL relativa del endpoint autenticado y las dimensiones reales width/height (null si no se conocen); nunca la clave de almacenamiento.",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -3378,16 +3624,30 @@
                         "type": "string",
                         "nullable": true,
                         "example": "/api/stickers/5/image"
+                    },
+                    "width": {
+                        "type": "integer",
+                        "description": "Ancho real en píxeles; null en stickers antiguos (se tratan como 4:4).",
+                        "nullable": true,
+                        "example": 360
+                    },
+                    "height": {
+                        "type": "integer",
+                        "description": "Alto real en píxeles; null en stickers antiguos (se tratan como 4:4).",
+                        "nullable": true,
+                        "example": 640
                     }
                 },
                 "required": [
                     "id",
-                    "image_url"
+                    "image_url",
+                    "width",
+                    "height"
                 ]
             },
             "Sticker": {
                 "type": "object",
-                "description": "Sticker propio serializado. image_url es relativo al endpoint autenticado o null; nunca incluye storage_key.",
+                "description": "Sticker propio serializado. image_url es relativo al endpoint autenticado o null; width y height son las dimensiones reales (proporción 4:4, 9:16 o 16:9) o null en stickers antiguos; nunca incluye storage_key.",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -3397,6 +3657,18 @@
                         "type": "string",
                         "nullable": true,
                         "example": "/api/stickers/5/image"
+                    },
+                    "width": {
+                        "type": "integer",
+                        "description": "Ancho real en píxeles; null en stickers antiguos (se tratan como 4:4).",
+                        "nullable": true,
+                        "example": 512
+                    },
+                    "height": {
+                        "type": "integer",
+                        "description": "Alto real en píxeles; null en stickers antiguos (se tratan como 4:4).",
+                        "nullable": true,
+                        "example": 512
                     },
                     "is_favorite": {
                         "type": "boolean",
@@ -3411,6 +3683,8 @@
                 "required": [
                     "id",
                     "image_url",
+                    "width",
+                    "height",
                     "is_favorite",
                     "collection_id"
                 ]
@@ -3499,7 +3773,7 @@
                     },
                     "content": {
                         "type": "string",
-                        "description": "Vacío (\"\") cuando type = sticker.",
+                        "description": "Vacío (\"\") cuando type = sticker o view_once = true.",
                         "example": "Hola, ¿cómo estás?"
                     },
                     "type": {
@@ -3531,7 +3805,8 @@
                                     null
                                 ]
                             }
-                        ]
+                        ],
+                        "description": "Si el mensaje citado es view_once, excerpt es cadena vacía."
                     },
                     "attachment": {
                         "oneOf": [
@@ -3545,7 +3820,8 @@
                                     null
                                 ]
                             }
-                        ]
+                        ],
+                        "description": "Siempre null cuando view_once = true."
                     },
                     "sticker": {
                         "oneOf": [
@@ -3560,7 +3836,7 @@
                                 ]
                             }
                         ],
-                        "description": "Sticker del mensaje o null; nunca incluye storage_key."
+                        "description": "Sticker del mensaje o null; nunca incluye storage_key. Siempre null cuando view_once = true."
                     },
                     "link_preview": {
                         "oneOf": [
@@ -3575,7 +3851,7 @@
                                 ]
                             }
                         ],
-                        "description": "Vista previa del primer enlace del mensaje; null en mensajes antiguos, sin enlace o mientras el job no termina."
+                        "description": "Vista previa del primer enlace del mensaje; null en mensajes antiguos, sin enlace, view_once o mientras el job no termina."
                     },
                     "reactions": {
                         "type": "array",
@@ -3591,6 +3867,16 @@
                             "$ref": "#/components/schemas/MessageMention"
                         }
                     },
+                    "view_once": {
+                        "type": "boolean",
+                        "description": "Mensaje de una sola vez: oculta content, attachment y sticker en REST y eventos hasta invocar /view.",
+                        "example": false
+                    },
+                    "viewed": {
+                        "type": "boolean",
+                        "description": "Para view_once: el autor ve true si alguien ya lo vio; el resto ve true si el propio usuario ya lo vio. false en mensajes normales.",
+                        "example": false
+                    },
                     "is_read": {
                         "type": "boolean",
                         "example": false
@@ -3603,6 +3889,12 @@
                         "type": "string",
                         "format": "date-time"
                     },
+                    "edited_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Momento de la última edición o null si no fue editado.",
+                        "nullable": true
+                    },
                     "user": {
                         "$ref": "#/components/schemas/SafeParticipant"
                     }
@@ -3610,7 +3902,7 @@
             },
             "MessageEventPayload": {
                 "type": "object",
-                "description": "Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions, sticker y link_preview dentro del mensaje; las menciones sólo exponen id y nombre y sticker nunca incluye storage_key.",
+                "description": "Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions, sticker, link_preview, view_once, viewed y edited_at dentro del mensaje; las menciones sólo exponen id y nombre y sticker incluye width/height (o null) sin storage_key. Si view_once = true, content es \"\", attachment y sticker son null.",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -3626,7 +3918,7 @@
                     },
                     "content": {
                         "type": "string",
-                        "description": "Vacío (\"\") cuando type = sticker.",
+                        "description": "Vacío (\"\") cuando type = sticker o view_once = true.",
                         "example": "Hola, ¿cómo estás?"
                     },
                     "type": {
@@ -3657,7 +3949,8 @@
                                     null
                                 ]
                             }
-                        ]
+                        ],
+                        "description": "Siempre null cuando view_once = true."
                     },
                     "sticker": {
                         "oneOf": [
@@ -3672,7 +3965,7 @@
                                 ]
                             }
                         ],
-                        "description": "Sticker del mensaje o null; nunca incluye storage_key."
+                        "description": "Sticker del mensaje o null; nunca incluye storage_key. Siempre null cuando view_once = true."
                     },
                     "link_preview": {
                         "oneOf": [
@@ -3687,7 +3980,7 @@
                                 ]
                             }
                         ],
-                        "description": "null en mensajes recién creados hasta que llegue message.preview o en mensajes sin enlace."
+                        "description": "null en mensajes recién creados hasta que llegue message.preview, en mensajes sin enlace o en view_once."
                     },
                     "reactions": {
                         "type": "array",
@@ -3703,12 +3996,26 @@
                             "$ref": "#/components/schemas/MessageMention"
                         }
                     },
+                    "view_once": {
+                        "type": "boolean",
+                        "example": false
+                    },
+                    "viewed": {
+                        "type": "boolean",
+                        "example": false
+                    },
                     "user": {
                         "$ref": "#/components/schemas/SafeParticipant"
                     },
                     "created_at": {
                         "type": "string",
                         "format": "date-time"
+                    },
+                    "edited_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Siempre presente; null si no fue editado.",
+                        "nullable": true
                     }
                 },
                 "required": [
@@ -3723,13 +4030,16 @@
                     "link_preview",
                     "reactions",
                     "mentions",
+                    "view_once",
+                    "viewed",
                     "user",
-                    "created_at"
+                    "created_at",
+                    "edited_at"
                 ]
             },
             "MessageSentEvent": {
                 "type": "object",
-                "description": "Evento message.sent, emitido en el canal privado conversation.{id} al crear un mensaje. Payload: { message }.",
+                "description": "Evento message.sent, emitido en el canal privado conversation.{id} al crear un mensaje. Payload: { message }. Para view_once, message usa la misma serialización oculta (content \"\", attachment null, sticker null, link_preview null, view_once true).",
                 "properties": {
                     "message": {
                         "$ref": "#/components/schemas/MessageEventPayload"
@@ -3741,7 +4051,7 @@
             },
             "MessageNewEvent": {
                 "type": "object",
-                "description": "Evento message.new, emitido a cada miembro distinto del autor en user.{id}. Payload: { message, conversation_id, unread_count }.",
+                "description": "Evento message.new, emitido a cada miembro distinto del autor en user.{id}. Payload: { message, conversation_id, unread_count }. Para view_once, message oculta content, attachment, sticker y link_preview.",
                 "properties": {
                     "message": {
                         "$ref": "#/components/schemas/MessageEventPayload"

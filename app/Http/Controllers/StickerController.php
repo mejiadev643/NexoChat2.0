@@ -26,6 +26,17 @@ class StickerController extends Controller
 {
     private const MAX_IMAGE_BYTES = 2621440;
 
+    // Proporciones permitidas: 4:4 (cuadrado), 9:16 (vertical) y 16:9 (horizontal) con 3 % de tolerancia.
+    private const SQUARE_RATIO = 1.0;
+
+    private const PORTRAIT_RATIO = 0.5625;
+
+    private const LANDSCAPE_RATIO = 16 / 9;
+
+    private const RATIO_TOLERANCE = 0.03;
+
+    private const RATIO_ERROR = 'Usa una imagen con proporción 4:4, 9:16 o 16:9.';
+
     private const MIME_EXTENSIONS = [
         'image/jpeg' => 'jpg',
         'image/png' => 'png',
@@ -39,7 +50,7 @@ class StickerController extends Controller
     #[OA\Get(
         path: '/api/stickers',
         summary: 'Listar stickers del usuario',
-        description: 'Devuelve los favoritos propios y las colecciones del usuario con sus stickers. Cada sticker expone sólo { id, image_url, is_favorite, collection_id }; image_url es relativo (/api/stickers/{id}/image) o null y nunca se expone la clave de almacenamiento.',
+        description: 'Devuelve los favoritos propios y las colecciones del usuario con sus stickers. Cada sticker expone { id, image_url, width, height, is_favorite, collection_id }; width y height son null en stickers antiguos sin dimensiones guardadas (se tratan como 4:4); image_url es relativo (/api/stickers/{id}/image) o null y nunca se expone la clave de almacenamiento.',
         tags: ['Stickers'],
         responses: [
             new OA\Response(
@@ -83,7 +94,7 @@ class StickerController extends Controller
     #[OA\Post(
         path: '/api/stickers',
         summary: 'Crear sticker',
-        description: 'Crea un sticker propio a partir de una imagen JPEG, PNG, WebP o GIF detectada por contenido y de hasta 2,621,440 bytes. La imagen se guarda en disco local privado. collection_id e is_favorite son opcionales; la colección debe pertenecer al usuario autenticado. Devuelve 201 con { id, image_url, is_favorite, collection_id } sin clave de almacenamiento.',
+        description: 'Crea un sticker propio a partir de una imagen JPEG, PNG, WebP o GIF detectada por contenido y de hasta 2,621,440 bytes. Se leen sus dimensiones reales y se exige proporción 4:4 (cuadrado), 9:16 (vertical) o 16:9 (horizontal) con 3 % de tolerancia; otra proporción responde 422 sin guardar archivo ni fila. La imagen se guarda en disco local privado. collection_id e is_favorite son opcionales; la colección debe pertenecer al usuario autenticado. Devuelve 201 con { id, image_url, width, height, is_favorite, collection_id } sin clave de almacenamiento.',
         tags: ['Stickers'],
         requestBody: new OA\RequestBody(
             required: true,
@@ -109,7 +120,7 @@ class StickerController extends Controller
             new OA\Response(response: 401, description: 'No autenticado'),
             new OA\Response(
                 response: 422,
-                description: 'Imagen ausente, >2.5 MiB, MIME no permitido o colección ajena',
+                description: 'Imagen ausente, >2.5 MiB, MIME no permitido, proporción distinta de 4:4, 9:16 o 16:9 o colección ajena',
                 content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
             ),
             new OA\Response(response: 500, description: 'No se pudo guardar la imagen'),
@@ -154,6 +165,8 @@ class StickerController extends Controller
                 'storage_key' => $key,
                 'mime_type' => $validated['mime'],
                 'size_bytes' => $validated['size'],
+                'width' => $validated['width'],
+                'height' => $validated['height'],
                 'is_favorite' => $request->boolean('is_favorite'),
             ]);
         } catch (\Throwable) {
@@ -312,7 +325,7 @@ class StickerController extends Controller
     #[OA\Post(
         path: '/api/stickers/{stickerId}/copy',
         summary: 'Copiar sticker',
-        description: 'Crea una copia propia del sticker con nueva clave de almacenamiento. Permitido si el sticker es propio o aparece en un mensaje de una conversación de la que el usuario es miembro. collection_id e is_favorite son opcionales y la colección debe ser propia.',
+        description: 'Crea una copia propia del sticker con nueva clave de almacenamiento. Se leen las dimensiones reales del archivo, se valida proporción 4:4, 9:16 o 16:9 (3 % de tolerancia; otra proporción responde 422 sin crear copia) y la copia conserva width y height. Permitido si el sticker es propio o aparece en un mensaje de una conversación de la que el usuario es miembro. collection_id e is_favorite son opcionales y la colección debe ser propia.',
         tags: ['Stickers'],
         parameters: [
             new OA\Parameter(
@@ -343,7 +356,7 @@ class StickerController extends Controller
             new OA\Response(response: 404, description: 'Sticker o archivo no encontrado'),
             new OA\Response(
                 response: 422,
-                description: 'Datos inválidos o colección ajena',
+                description: 'Datos inválidos, proporción distinta de 4:4, 9:16 o 16:9 o colección ajena',
                 content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
             ),
             new OA\Response(response: 500, description: 'No se pudo guardar la copia'),
@@ -387,6 +400,24 @@ class StickerController extends Controller
         if (!in_array($extension, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) {
             return response()->json(['message' => 'Sticker no encontrado.'], 404);
         }
+
+        // Se validan las dimensiones reales antes de copiar el archivo para no dejar huérfanos.
+        $dimensions = @getimagesize($disk->path($sourceKey));
+        if (!is_array($dimensions) || ($dimensions[0] ?? 0) < 1 || ($dimensions[1] ?? 0) < 1) {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['sticker' => ['Formato no permitido. Usa una imagen JPEG, PNG, WebP o GIF válida.']],
+            ], 422);
+        }
+        $width = (int) $dimensions[0];
+        $height = (int) $dimensions[1];
+        if (!$this->isAllowedProportion($width, $height)) {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['sticker' => [self::RATIO_ERROR]],
+            ], 422);
+        }
+
         $newKey = 'stickers/'.Str::uuid().'.'.$extension;
         if (!$disk->copy($sourceKey, $newKey)) {
             return response()->json(['message' => 'No se pudo guardar la copia del sticker.'], 500);
@@ -399,6 +430,8 @@ class StickerController extends Controller
                 'storage_key' => $newKey,
                 'mime_type' => $sticker->mime_type,
                 'size_bytes' => $sticker->size_bytes,
+                'width' => $width,
+                'height' => $height,
                 'is_favorite' => $request->boolean('is_favorite'),
             ]);
         } catch (\Throwable) {
@@ -594,9 +627,9 @@ class StickerController extends Controller
     }
 
     /**
-     * Detecta el MIME real por contenido y valida tamaño y formato.
+     * Detecta el MIME real por contenido y valida tamaño, formato y proporción.
      *
-     * @return array{mime: string, extension: string, size: int}|JsonResponse
+     * @return array{mime: string, extension: string, size: int, width: int, height: int}|JsonResponse
      */
     private function validateImage(?UploadedFile $file): array|JsonResponse
     {
@@ -621,7 +654,45 @@ class StickerController extends Controller
             ], 422);
         }
 
-        return ['mime' => $mime, 'extension' => self::MIME_EXTENSIONS[$mime], 'size' => $size];
+        // getimagesize lee las dimensiones reales de JPEG, PNG, WebP y GIF sin cargar la imagen.
+        $dimensions = @getimagesize($file->getRealPath());
+        if (!is_array($dimensions) || ($dimensions[0] ?? 0) < 1 || ($dimensions[1] ?? 0) < 1) {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['image' => ['Formato no permitido. Usa una imagen JPEG, PNG, WebP o GIF válida.']],
+            ], 422);
+        }
+        $width = (int) $dimensions[0];
+        $height = (int) $dimensions[1];
+        if (!$this->isAllowedProportion($width, $height)) {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['image' => [self::RATIO_ERROR]],
+            ], 422);
+        }
+
+        return [
+            'mime' => $mime,
+            'extension' => self::MIME_EXTENSIONS[$mime],
+            'size' => $size,
+            'width' => $width,
+            'height' => $height,
+        ];
+    }
+
+    /**
+     * Acepta proporción 4:4 (≈1), 9:16 (≈0.5625) o 16:9 (≈1.7778) con 3 % de tolerancia.
+     */
+    private function isAllowedProportion(int $width, int $height): bool
+    {
+        if ($width < 1 || $height < 1) {
+            return false;
+        }
+        $ratio = $width / $height;
+
+        return abs($ratio - self::SQUARE_RATIO) <= self::RATIO_TOLERANCE
+            || abs($ratio - self::PORTRAIT_RATIO) <= self::RATIO_TOLERANCE
+            || abs($ratio - self::LANDSCAPE_RATIO) <= self::RATIO_TOLERANCE;
     }
 
     /**

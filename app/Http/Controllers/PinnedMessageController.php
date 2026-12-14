@@ -131,7 +131,7 @@ class PinnedMessageController extends Controller
         // Se emite sólo después de que la transacción haya confirmado.
         $this->broadcastSafely(new MessagePinned((int) $conversation->id, (int) $message->id, $userId));
 
-        $message->load(['user', 'attachment', 'sticker', 'deletedByUsers', 'replyTo.user', 'replyTo.deletedByUsers', 'mentions.user']);
+        $message->load(['user', 'attachment', 'sticker', 'views', 'deletedByUsers', 'replyTo.user', 'replyTo.deletedByUsers', 'mentions.user']);
         $reactions = MessageReactions::summariesFor([$message->id], $userId)[$message->id] ?? [];
 
         return response()->json([

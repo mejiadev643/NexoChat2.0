@@ -33,6 +33,7 @@ class NewMessageNotification implements ShouldBroadcastNow
     public function broadcastWith(): array
     {
         $message = $this->message->loadMissing(['user', 'attachment', 'sticker', 'mentions.user']);
+        $isViewOnce = (bool) $message->view_once;
         $count = Message::where('conversation_id', $message->conversation_id)
             ->where('user_id', '!=', $this->recipientId)
             ->whereDoesntHave('deletedByUsers', fn ($query) => $query->where('user_id', $this->recipientId))
@@ -44,19 +45,25 @@ class NewMessageNotification implements ShouldBroadcastNow
         return [
             'message' => [
                 'id' => $message->id, 'conversation_id' => $message->conversation_id,
-                'user_id' => $message->user_id, 'content' => $message->content, 'type' => $message->type,
+                'user_id' => $message->user_id,
+                // Misma serialización oculta que REST/Messages para view_once.
+                'content' => $isViewOnce ? '' : $message->content,
+                'type' => $message->type,
                 'reply_to_message_id' => $message->reply_to_message_id, 'created_at' => $message->created_at,
                 'user' => $message->user ? ['id' => $message->user->id, 'name' => $message->user->name, 'avatar_url' => AvatarUrls::forUser($message->user)] : null,
-                'attachment' => $message->attachment ? ['name' => $message->attachment->original_name, 'mime_type' => $message->attachment->mime_type, 'size_bytes' => $message->attachment->size_bytes] : null,
-                'sticker' => $message->sticker instanceof Sticker
+                'attachment' => (! $isViewOnce && $message->attachment) ? ['name' => $message->attachment->original_name, 'mime_type' => $message->attachment->mime_type, 'size_bytes' => $message->attachment->size_bytes] : null,
+                'sticker' => (! $isViewOnce && $message->sticker instanceof Sticker)
                     ? StickerPresenter::summary($message->sticker)
                     : null,
-                'link_preview' => LinkPreviewPresenter::forMessage($message),
+                'link_preview' => $isViewOnce ? null : LinkPreviewPresenter::forMessage($message),
                 'reactions' => [],
                 'mentions' => $message->mentions->map(fn (MessageMention $mention) => [
                     'id' => $mention->user_id,
                     'name' => $mention->user?->name,
                 ])->values()->all(),
+                'view_once' => $isViewOnce,
+                'viewed' => false,
+                'edited_at' => $message->edited_at?->toISOString(),
             ],
             'conversation_id' => $message->conversation_id,
             'unread_count' => $count,

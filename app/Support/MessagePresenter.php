@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Message;
 use App\Models\MessageMention;
+use App\Models\MessageView;
 use App\Models\Sticker;
 use App\Models\User;
 
@@ -21,6 +22,9 @@ final class MessagePresenter
      *
      * Devuelve null si el mensaje está oculto para el visor, igual que un
      * mensaje citado oculto o de otra conversación se omite.
+     *
+     * Los mensajes de una sola vez nunca exponen contenido, adjunto ni sticker
+     * en la serialización normal; el contenido sólo se revela mediante /view.
      *
      * @param  array<int, array{emoji: string, count: int, reacted_by_me: bool}>|null  $reactions
      */
@@ -46,35 +50,40 @@ final class MessagePresenter
             $mentions->load('user');
         }
 
-        $sticker = $message->sticker;
+        $isViewOnce = (bool) $message->view_once;
+        $sticker = $isViewOnce ? null : $message->sticker;
+        $attachment = (! $isViewOnce && $message->attachment) ? $message->attachment : null;
 
         return [
             'id' => $message->id,
             'conversation_id' => $message->conversation_id,
             'user_id' => $message->user_id,
-            'content' => $message->content,
+            'content' => $isViewOnce ? '' : $message->content,
             'type' => $message->type,
             'is_read' => $message->is_read,
             'reply_to_message_id' => $source?->id,
             'reply_to' => $source ? [
                 'id' => $source->id, 'user_id' => $source->user_id,
                 'user' => $source->user ? ['id' => $source->user->id, 'name' => $source->user->name, 'avatar_url' => AvatarUrls::forUser($source->user)] : null,
-                'excerpt' => mb_substr($source->content, 0, 120),
+                'excerpt' => $source->view_once ? '' : mb_substr($source->content, 0, 120),
             ] : null,
-            'attachment' => $message->attachment ? [
-                'name' => $message->attachment->original_name, 'mime_type' => $message->attachment->mime_type,
-                'size_bytes' => $message->attachment->size_bytes,
+            'attachment' => $attachment ? [
+                'name' => $attachment->original_name, 'mime_type' => $attachment->mime_type,
+                'size_bytes' => $attachment->size_bytes,
             ] : null,
             'sticker' => $sticker instanceof Sticker ? StickerPresenter::summary($sticker) : null,
-            'link_preview' => LinkPreviewPresenter::forMessage($message),
+            'link_preview' => $isViewOnce ? null : LinkPreviewPresenter::forMessage($message),
             'reactions' => $reactions,
             'mentions' => $mentions->map(fn (MessageMention $mention) => [
                 'id' => $mention->user_id,
                 'name' => $mention->user?->name,
             ])->values()->all(),
+            'view_once' => $isViewOnce,
+            'viewed' => $isViewOnce ? self::viewedFor($message, $viewerId) : false,
             'user' => $user ? ['id' => $user->id, 'name' => $user->name, 'avatar_url' => AvatarUrls::forUser($user)] : null,
             'created_at' => $message->created_at,
             'updated_at' => $message->updated_at,
+            'edited_at' => $message->edited_at?->toISOString(),
         ];
     }
 
@@ -88,5 +97,28 @@ final class MessagePresenter
         }
 
         return $message->isDeletedBy($viewerId);
+    }
+
+    /**
+     * Para el autor: existe alguna vista. Para el resto: existe su propia vista.
+     * Sólo se consulta en mensajes view_once; el resto devuelve false.
+     */
+    private static function viewedFor(Message $message, int $viewerId): bool
+    {
+        $isAuthor = (int) $message->user_id === $viewerId;
+
+        if ($message->relationLoaded('views')) {
+            if ($isAuthor) {
+                return $message->views->isNotEmpty();
+            }
+
+            return $message->views->contains(fn (MessageView $view) => (int) $view->user_id === $viewerId);
+        }
+
+        if ($isAuthor) {
+            return $message->views()->exists();
+        }
+
+        return $message->viewedBy($viewerId);
     }
 }

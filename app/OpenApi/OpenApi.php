@@ -138,6 +138,49 @@ use OpenApi\Attributes as OA;
     ]
 )]
 #[OA\Schema(
+    schema: 'MessageEditedEvent',
+    description: 'Evento message.edited emitido después del commit en el canal privado conversation.{id}. Payload exacto { conversation_id, message_id, content, edited_at }.',
+    type: 'object',
+    required: ['conversation_id', 'message_id', 'content', 'edited_at'],
+    properties: [
+        new OA\Property(property: 'conversation_id', type: 'integer', example: 7),
+        new OA\Property(property: 'message_id', type: 'integer', example: 12),
+        new OA\Property(property: 'content', type: 'string', example: 'Texto corregido'),
+        new OA\Property(property: 'edited_at', type: 'string', format: 'date-time'),
+    ]
+)]
+#[OA\Schema(
+    schema: 'MessageViewedEvent',
+    description: 'Evento message.viewed emitido después del commit en el canal privado conversation.{id} al consumir un mensaje de una sola vez. Payload exacto { conversation_id, message_id }; sin identidad del lector.',
+    type: 'object',
+    required: ['conversation_id', 'message_id'],
+    properties: [
+        new OA\Property(property: 'conversation_id', type: 'integer', example: 7),
+        new OA\Property(property: 'message_id', type: 'integer', example: 12),
+    ]
+)]
+#[OA\Schema(
+    schema: 'MessageViewResponse',
+    description: 'Contenido revelado una sola vez por POST /api/messages/{messageId}/view. attachment incluye view_token firmado (HMAC con APP_KEY) para descargar el adjunto; null si el mensaje no tiene adjunto.',
+    type: 'object',
+    required: ['content', 'attachment'],
+    properties: [
+        new OA\Property(property: 'content', type: 'string', example: 'Contenido secreto'),
+        new OA\Property(
+            property: 'attachment',
+            nullable: true,
+            type: 'object',
+            required: ['name', 'mime_type', 'size_bytes', 'view_token'],
+            properties: [
+                new OA\Property(property: 'name', type: 'string'),
+                new OA\Property(property: 'mime_type', type: 'string'),
+                new OA\Property(property: 'size_bytes', type: 'integer'),
+                new OA\Property(property: 'view_token', type: 'string'),
+            ]
+        ),
+    ]
+)]
+#[OA\Schema(
     schema: 'ProfileAvatarUploadResponse',
     type: 'object',
     properties: [
@@ -212,7 +255,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'id', type: 'integer'),
         new OA\Property(property: 'user_id', type: 'integer'),
         new OA\Property(property: 'user', ref: '#/components/schemas/SafeParticipant'),
-        new OA\Property(property: 'excerpt', type: 'string'),
+        new OA\Property(property: 'excerpt', type: 'string', description: 'Cadena vacía si el mensaje citado es view_once; nunca revela su contenido.'),
     ]
 )]
 #[OA\Schema(
@@ -335,22 +378,26 @@ use OpenApi\Attributes as OA;
 )]
 #[OA\Schema(
     schema: 'StickerSummary',
-    description: 'Sticker embebido en un mensaje (REST y eventos). Sólo expone id y la URL relativa del endpoint autenticado; nunca la clave de almacenamiento.',
+    description: 'Sticker embebido en un mensaje (REST y eventos). Expone id, la URL relativa del endpoint autenticado y las dimensiones reales width/height (null si no se conocen); nunca la clave de almacenamiento.',
     type: 'object',
-    required: ['id', 'image_url'],
+    required: ['id', 'image_url', 'width', 'height'],
     properties: [
         new OA\Property(property: 'id', type: 'integer', example: 5),
         new OA\Property(property: 'image_url', type: 'string', nullable: true, example: '/api/stickers/5/image'),
+        new OA\Property(property: 'width', type: 'integer', nullable: true, example: 360, description: 'Ancho real en píxeles; null en stickers antiguos (se tratan como 4:4).'),
+        new OA\Property(property: 'height', type: 'integer', nullable: true, example: 640, description: 'Alto real en píxeles; null en stickers antiguos (se tratan como 4:4).'),
     ]
 )]
 #[OA\Schema(
     schema: 'Sticker',
-    description: 'Sticker propio serializado. image_url es relativo al endpoint autenticado o null; nunca incluye storage_key.',
+    description: 'Sticker propio serializado. image_url es relativo al endpoint autenticado o null; width y height son las dimensiones reales (proporción 4:4, 9:16 o 16:9) o null en stickers antiguos; nunca incluye storage_key.',
     type: 'object',
-    required: ['id', 'image_url', 'is_favorite', 'collection_id'],
+    required: ['id', 'image_url', 'width', 'height', 'is_favorite', 'collection_id'],
     properties: [
         new OA\Property(property: 'id', type: 'integer', example: 5),
         new OA\Property(property: 'image_url', type: 'string', nullable: true, example: '/api/stickers/5/image'),
+        new OA\Property(property: 'width', type: 'integer', nullable: true, example: 512, description: 'Ancho real en píxeles; null en stickers antiguos (se tratan como 4:4).'),
+        new OA\Property(property: 'height', type: 'integer', nullable: true, example: 512, description: 'Alto real en píxeles; null en stickers antiguos (se tratan como 4:4).'),
         new OA\Property(property: 'is_favorite', type: 'boolean', example: false),
         new OA\Property(property: 'collection_id', type: 'integer', nullable: true, example: 3),
     ]
@@ -393,45 +440,51 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'id', type: 'integer', example: 10),
         new OA\Property(property: 'conversation_id', type: 'integer', example: 3),
         new OA\Property(property: 'user_id', type: 'integer', example: 1),
-        new OA\Property(property: 'content', type: 'string', example: 'Hola, ¿cómo estás?', description: 'Vacío ("") cuando type = sticker.'),
+        new OA\Property(property: 'content', type: 'string', example: 'Hola, ¿cómo estás?', description: 'Vacío ("") cuando type = sticker o view_once = true.'),
         new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio', 'sticker'], example: 'text', description: 'Con adjunto se deriva del MIME detectado en servidor; con sticker_id el servidor fija `sticker`. `audio` no implica validación de duración: el servidor no analiza el audio y el tope de 120 s es sólo de UI (D5).'),
         new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
-        new OA\Property(property: 'reply_to', ref: '#/components/schemas/MessageReplyPreview', nullable: true),
-        new OA\Property(property: 'attachment', ref: '#/components/schemas/MessageAttachment', nullable: true),
-        new OA\Property(property: 'sticker', ref: '#/components/schemas/StickerSummary', nullable: true, description: 'Sticker del mensaje o null; nunca incluye storage_key.'),
-        new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true, description: 'Vista previa del primer enlace del mensaje; null en mensajes antiguos, sin enlace o mientras el job no termina.'),
+        new OA\Property(property: 'reply_to', ref: '#/components/schemas/MessageReplyPreview', nullable: true, description: 'Si el mensaje citado es view_once, excerpt es cadena vacía.'),
+        new OA\Property(property: 'attachment', ref: '#/components/schemas/MessageAttachment', nullable: true, description: 'Siempre null cuando view_once = true.'),
+        new OA\Property(property: 'sticker', ref: '#/components/schemas/StickerSummary', nullable: true, description: 'Sticker del mensaje o null; nunca incluye storage_key. Siempre null cuando view_once = true.'),
+        new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true, description: 'Vista previa del primer enlace del mensaje; null en mensajes antiguos, sin enlace, view_once o mientras el job no termina.'),
         new OA\Property(property: 'reactions', type: 'array', items: new OA\Items(ref: '#/components/schemas/ReactionSummary'), description: 'Contadores con cualquier emoji válido; orden: seis rápidos primero y después count descendente con desempate por punto de código. [] sin reacciones.'),
         new OA\Property(property: 'mentions', type: 'array', items: new OA\Items(ref: '#/components/schemas/MessageMention'), description: 'Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.'),
+        new OA\Property(property: 'view_once', type: 'boolean', example: false, description: 'Mensaje de una sola vez: oculta content, attachment y sticker en REST y eventos hasta invocar /view.'),
+        new OA\Property(property: 'viewed', type: 'boolean', example: false, description: 'Para view_once: el autor ve true si alguien ya lo vio; el resto ve true si el propio usuario ya lo vio. false en mensajes normales.'),
         new OA\Property(property: 'is_read', type: 'boolean', example: false),
         new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
         new OA\Property(property: 'updated_at', type: 'string', format: 'date-time'),
+        new OA\Property(property: 'edited_at', type: 'string', format: 'date-time', nullable: true, description: 'Momento de la última edición o null si no fue editado.'),
         new OA\Property(property: 'user', ref: '#/components/schemas/SafeParticipant'),
     ]
 )]
 #[OA\Schema(
     schema: 'MessageEventPayload',
-    description: 'Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions, sticker y link_preview dentro del mensaje; las menciones sólo exponen id y nombre y sticker nunca incluye storage_key.',
+    description: 'Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions, sticker, link_preview, view_once, viewed y edited_at dentro del mensaje; las menciones sólo exponen id y nombre y sticker incluye width/height (o null) sin storage_key. Si view_once = true, content es "", attachment y sticker son null.',
     type: 'object',
-    required: ['id', 'conversation_id', 'user_id', 'content', 'type', 'reply_to_message_id', 'attachment', 'sticker', 'link_preview', 'reactions', 'mentions', 'user', 'created_at'],
+    required: ['id', 'conversation_id', 'user_id', 'content', 'type', 'reply_to_message_id', 'attachment', 'sticker', 'link_preview', 'reactions', 'mentions', 'view_once', 'viewed', 'user', 'created_at', 'edited_at'],
     properties: [
         new OA\Property(property: 'id', type: 'integer', example: 10),
         new OA\Property(property: 'conversation_id', type: 'integer', example: 3),
         new OA\Property(property: 'user_id', type: 'integer', example: 1),
-        new OA\Property(property: 'content', type: 'string', example: 'Hola, ¿cómo estás?', description: 'Vacío ("") cuando type = sticker.'),
+        new OA\Property(property: 'content', type: 'string', example: 'Hola, ¿cómo estás?', description: 'Vacío ("") cuando type = sticker o view_once = true.'),
         new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio', 'sticker'], example: 'text'),
         new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
-        new OA\Property(property: 'attachment', ref: '#/components/schemas/MessageAttachment', nullable: true),
-        new OA\Property(property: 'sticker', ref: '#/components/schemas/StickerSummary', nullable: true, description: 'Sticker del mensaje o null; nunca incluye storage_key.'),
-        new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true, description: 'null en mensajes recién creados hasta que llegue message.preview o en mensajes sin enlace.'),
+        new OA\Property(property: 'attachment', ref: '#/components/schemas/MessageAttachment', nullable: true, description: 'Siempre null cuando view_once = true.'),
+        new OA\Property(property: 'sticker', ref: '#/components/schemas/StickerSummary', nullable: true, description: 'Sticker del mensaje o null; nunca incluye storage_key. Siempre null cuando view_once = true.'),
+        new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true, description: 'null en mensajes recién creados hasta que llegue message.preview, en mensajes sin enlace o en view_once.'),
         new OA\Property(property: 'reactions', type: 'array', items: new OA\Items(ref: '#/components/schemas/ReactionSummary'), description: '[] en mensajes recién creados.'),
         new OA\Property(property: 'mentions', type: 'array', items: new OA\Items(ref: '#/components/schemas/MessageMention'), description: 'Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.'),
+        new OA\Property(property: 'view_once', type: 'boolean', example: false),
+        new OA\Property(property: 'viewed', type: 'boolean', example: false),
         new OA\Property(property: 'user', ref: '#/components/schemas/SafeParticipant'),
         new OA\Property(property: 'created_at', type: 'string', format: 'date-time'),
+        new OA\Property(property: 'edited_at', type: 'string', format: 'date-time', nullable: true, description: 'Siempre presente; null si no fue editado.'),
     ]
 )]
 #[OA\Schema(
     schema: 'MessageSentEvent',
-    description: 'Evento message.sent, emitido en el canal privado conversation.{id} al crear un mensaje. Payload: { message }.',
+    description: 'Evento message.sent, emitido en el canal privado conversation.{id} al crear un mensaje. Payload: { message }. Para view_once, message usa la misma serialización oculta (content "", attachment null, sticker null, link_preview null, view_once true).',
     type: 'object',
     required: ['message'],
     properties: [
@@ -440,7 +493,7 @@ use OpenApi\Attributes as OA;
 )]
 #[OA\Schema(
     schema: 'MessageNewEvent',
-    description: 'Evento message.new, emitido a cada miembro distinto del autor en user.{id}. Payload: { message, conversation_id, unread_count }.',
+    description: 'Evento message.new, emitido a cada miembro distinto del autor en user.{id}. Payload: { message, conversation_id, unread_count }. Para view_once, message oculta content, attachment, sticker y link_preview.',
     type: 'object',
     required: ['message', 'conversation_id', 'unread_count'],
     properties: [

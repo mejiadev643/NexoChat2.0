@@ -14,6 +14,7 @@ class Message extends Model
     protected $fillable = [
         'conversation_id', 'user_id', 'content', 'type', 'file_path', 'is_read',
         'reply_to_message_id', 'sticker_id', 'link_preview', 'link_preview_image',
+        'edited_at', 'view_once',
     ];
 
     protected $hidden = ['file_path', 'link_preview_image'];
@@ -21,6 +22,8 @@ class Message extends Model
     protected $casts = [
         'content' => EncryptedContent::class,
         'link_preview' => 'array',
+        'edited_at' => 'datetime',
+        'view_once' => 'boolean',
     ];
 
     public function conversation(): BelongsTo
@@ -83,4 +86,21 @@ class Message extends Model
         return $this->deletedByUsers()->where('user_id', $userId)->exists();
     }
 
+    /**
+     * Vistas de un mensaje de una sola vez (una por destinatario).
+     */
+    public function views(): HasMany
+    {
+        return $this->hasMany(MessageView::class);
+    }
+
+    /**
+     * Indica si el usuario indicado ya vio este mensaje.
+     */
+    public function viewedBy(User|int $user): bool
+    {
+        $userId = $user instanceof User ? (int) $user->id : (int) $user;
+
+        return $this->views()->where('user_id', $userId)->exists();
+    }
 }

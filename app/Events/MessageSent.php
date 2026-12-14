@@ -33,31 +33,37 @@ class MessageSent implements ShouldBroadcastNow
     public function broadcastWith(): array
     {
         $message = $this->message->loadMissing(['user', 'attachment', 'sticker', 'mentions.user']);
+        $isViewOnce = (bool) $message->view_once;
+
         return [
             'message' => [
                 'id' => $message->id,
                 'conversation_id' => $message->conversation_id,
                 'user_id' => $message->user_id,
-                'content' => $message->content,
+                // Un mensaje view_once nunca revela contenido ni adjunto en eventos.
+                'content' => $isViewOnce ? '' : $message->content,
                 'type' => $message->type,
                 'reply_to_message_id' => $message->reply_to_message_id,
-                'attachment' => $message->attachment ? [
+                'attachment' => (! $isViewOnce && $message->attachment) ? [
                     'name' => $message->attachment->original_name,
                     'mime_type' => $message->attachment->mime_type,
                     'size_bytes' => $message->attachment->size_bytes,
                 ] : null,
-                'sticker' => $message->sticker instanceof Sticker
+                'sticker' => (! $isViewOnce && $message->sticker instanceof Sticker)
                     ? StickerPresenter::summary($message->sticker)
                     : null,
-                'link_preview' => LinkPreviewPresenter::forMessage($message),
+                'link_preview' => $isViewOnce ? null : LinkPreviewPresenter::forMessage($message),
                 // Mensaje recién creado: el modelo del cliente siempre incluye reactions.
                 'reactions' => [],
                 'mentions' => $message->mentions->map(fn (MessageMention $mention) => [
                     'id' => $mention->user_id,
                     'name' => $mention->user?->name,
                 ])->values()->all(),
+                'view_once' => $isViewOnce,
+                'viewed' => false,
                 'user' => $message->user ? ['id' => $message->user->id, 'name' => $message->user->name, 'avatar_url' => AvatarUrls::forUser($message->user)] : null,
                 'created_at' => $message->created_at,
+                'edited_at' => $message->edited_at?->toISOString(),
             ],
         ];
     }
