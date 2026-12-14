@@ -62,6 +62,7 @@ final class MessagePresenter
                 'name' => $message->attachment->original_name, 'mime_type' => $message->attachment->mime_type,
                 'size_bytes' => $message->attachment->size_bytes,
             ] : null,
+            'link_preview' => LinkPreviewPresenter::forMessage($message),
             'reactions' => $reactions,
             'mentions' => $mentions->map(fn (MessageMention $mention) => [
                 'id' => $mention->user_id,

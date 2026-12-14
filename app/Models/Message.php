@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Casts\EncryptedContent;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -10,9 +11,17 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Message extends Model
 {
-    protected $fillable = ['conversation_id', 'user_id', 'content', 'type', 'file_path', 'is_read', 'reply_to_message_id'];
+    protected $fillable = [
+        'conversation_id', 'user_id', 'content', 'type', 'file_path', 'is_read',
+        'reply_to_message_id', 'link_preview', 'link_preview_image',
+    ];
 
-    protected $hidden = ['file_path'];
+    protected $hidden = ['file_path', 'link_preview_image'];
+
+    protected $casts = [
+        'content' => EncryptedContent::class,
+        'link_preview' => 'array',
+    ];
 
     public function conversation(): BelongsTo
     {

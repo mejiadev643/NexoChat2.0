@@ -63,6 +63,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/conversations/{conversationId}/pin', [PinnedMessageController::class, 'update']);
     Route::delete('/conversations/{conversationId}/pin', [PinnedMessageController::class, 'destroy']);
     Route::get('/messages/{messageId}/attachment', [ChatController::class, 'downloadAttachment']);
+    Route::get('/messages/{messageId}/preview-image', [ChatController::class, 'previewImage'])
+        ->name('messages.preview-image');
     Route::delete('/messages/{messageId}', [ChatController::class, 'deleteMessage']);
     Route::put('/messages/{messageId}/reaction', [MessageReactionController::class, 'update'])
         ->middleware('throttle:message-reactions');

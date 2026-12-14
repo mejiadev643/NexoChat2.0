@@ -5,6 +5,7 @@ namespace App\Events;
 use App\Models\Message;
 use App\Models\MessageMention;
 use App\Support\AvatarUrls;
+use App\Support\LinkPreviewPresenter;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
@@ -45,6 +46,7 @@ class NewMessageNotification implements ShouldBroadcastNow
                 'reply_to_message_id' => $message->reply_to_message_id, 'created_at' => $message->created_at,
                 'user' => $message->user ? ['id' => $message->user->id, 'name' => $message->user->name, 'avatar_url' => AvatarUrls::forUser($message->user)] : null,
                 'attachment' => $message->attachment ? ['name' => $message->attachment->original_name, 'mime_type' => $message->attachment->mime_type, 'size_bytes' => $message->attachment->size_bytes] : null,
+                'link_preview' => LinkPreviewPresenter::forMessage($message),
                 'reactions' => [],
                 'mentions' => $message->mentions->map(fn (MessageMention $mention) => [
                     'id' => $mention->user_id,

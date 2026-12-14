@@ -226,6 +226,36 @@ use OpenApi\Attributes as OA;
     ]
 )]
 #[OA\Schema(
+    schema: 'LinkPreview',
+    description: 'Tarjeta de vista previa del primer enlace http(s) del mensaje. image_url apunta al endpoint autenticado /api/messages/{id}/preview-image o null; nunca incluye la clave de almacenamiento.',
+    type: 'object',
+    required: ['url', 'title', 'description', 'site_name', 'image_url'],
+    properties: [
+        new OA\Property(property: 'url', type: 'string', example: 'https://example.test/noticia'),
+        new OA\Property(property: 'title', type: 'string', nullable: true, maxLength: 200, example: 'Título de la página'),
+        new OA\Property(property: 'description', type: 'string', nullable: true, maxLength: 400, example: 'Descripción breve de la página.'),
+        new OA\Property(property: 'site_name', type: 'string', nullable: true, example: 'Ejemplo'),
+        new OA\Property(
+            property: 'image_url',
+            type: 'string',
+            nullable: true,
+            example: '/api/messages/10/preview-image',
+            description: 'URL relativa al host del endpoint autenticado que sirve la imagen privada; null si no hay imagen.'
+        ),
+    ]
+)]
+#[OA\Schema(
+    schema: 'MessagePreviewEvent',
+    description: 'Evento message.preview emitido en el canal privado conversation.{id} al terminar el job de vista previa. Payload exacto { conversation_id, message_id, link_preview }; link_preview es null si no se pudo obtener.',
+    type: 'object',
+    required: ['conversation_id', 'message_id', 'link_preview'],
+    properties: [
+        new OA\Property(property: 'conversation_id', type: 'integer', example: 7),
+        new OA\Property(property: 'message_id', type: 'integer', example: 12),
+        new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true),
+    ]
+)]
+#[OA\Schema(
     schema: 'ReactionSummary',
     description: 'Contador por emoji visible para el usuario autenticado; nunca incluye identidades de terceros. Orden: primero los seis rápidos (👍, ❤️, 😂, 😮, 😢, 🙏) en ese orden y después el resto por count descendente y, en empate, por punto de código ascendente.',
     type: 'object',
@@ -315,6 +345,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
         new OA\Property(property: 'reply_to', ref: '#/components/schemas/MessageReplyPreview', nullable: true),
         new OA\Property(property: 'attachment', ref: '#/components/schemas/MessageAttachment', nullable: true),
+        new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true, description: 'Vista previa del primer enlace del mensaje; null en mensajes antiguos, sin enlace o mientras el job no termina.'),
         new OA\Property(property: 'reactions', type: 'array', items: new OA\Items(ref: '#/components/schemas/ReactionSummary'), description: 'Contadores con cualquier emoji válido; orden: seis rápidos primero y después count descendente con desempate por punto de código. [] sin reacciones.'),
         new OA\Property(property: 'mentions', type: 'array', items: new OA\Items(ref: '#/components/schemas/MessageMention'), description: 'Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.'),
         new OA\Property(property: 'is_read', type: 'boolean', example: false),
@@ -325,9 +356,9 @@ use OpenApi\Attributes as OA;
 )]
 #[OA\Schema(
     schema: 'MessageEventPayload',
-    description: 'Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions y mentions dentro del mensaje; las menciones sólo exponen id y nombre.',
+    description: 'Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions y link_preview dentro del mensaje; las menciones sólo exponen id y nombre.',
     type: 'object',
-    required: ['id', 'conversation_id', 'user_id', 'content', 'type', 'reply_to_message_id', 'attachment', 'reactions', 'mentions', 'user', 'created_at'],
+    required: ['id', 'conversation_id', 'user_id', 'content', 'type', 'reply_to_message_id', 'attachment', 'link_preview', 'reactions', 'mentions', 'user', 'created_at'],
     properties: [
         new OA\Property(property: 'id', type: 'integer', example: 10),
         new OA\Property(property: 'conversation_id', type: 'integer', example: 3),
@@ -336,6 +367,7 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio'], example: 'text'),
         new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
         new OA\Property(property: 'attachment', ref: '#/components/schemas/MessageAttachment', nullable: true),
+        new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true, description: 'null en mensajes recién creados hasta que llegue message.preview o en mensajes sin enlace.'),
         new OA\Property(property: 'reactions', type: 'array', items: new OA\Items(ref: '#/components/schemas/ReactionSummary'), description: '[] en mensajes recién creados.'),
         new OA\Property(property: 'mentions', type: 'array', items: new OA\Items(ref: '#/components/schemas/MessageMention'), description: 'Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.'),
         new OA\Property(property: 'user', ref: '#/components/schemas/SafeParticipant'),

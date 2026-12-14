@@ -568,16 +568,14 @@ class MessagingGroupsPrivacyTest extends TestCase
             'content' => 'Mensaje JSON compatible',
         ])->assertCreated()->assertJsonPath('content', 'Mensaje JSON compatible');
 
-        $this->assertDatabaseHas('messages', [
-            'conversation_id' => $group->id,
-            'user_id' => $creator->id,
-            'content' => 'Texto adjunto',
-        ]);
-        $this->assertDatabaseHas('messages', [
-            'conversation_id' => $group->id,
-            'user_id' => $creator->id,
-            'content' => 'Mensaje JSON compatible',
-        ]);
+        // El contenido se guarda cifrado; se comprueba descifrado a través del modelo.
+        $saved = Message::where('conversation_id', $group->id)
+            ->where('user_id', $creator->id)
+            ->orderBy('id')
+            ->get()
+            ->pluck('content')
+            ->all();
+        $this->assertSame(['Texto adjunto', 'Mensaje JSON compatible'], $saved);
     }
 
     public function test_attachment_rejects_unapproved_extensions_without_orphan_message_or_file(): void

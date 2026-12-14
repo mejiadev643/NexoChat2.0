@@ -784,7 +784,7 @@
                     "Mensajes"
                 ],
                 "summary": "Enviar mensaje",
-                "description": "Crea texto JSON o un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, menciones {id,name} y unread_count calculado en servidor.",
+                "description": "Crea texto JSON o un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, menciones {id,name} y unread_count calculado en servidor.",
                 "operationId": "dedd0d20b4526994ec05b25ea4903430",
                 "parameters": [
                     {
@@ -1247,6 +1247,70 @@
                     },
                     "404": {
                         "description": "Adjunto no encontrado"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/messages/{messageId}/preview-image": {
+            "get": {
+                "tags": [
+                    "Mensajes"
+                ],
+                "summary": "Obtener imagen de vista previa del enlace",
+                "description": "Requiere sesión y membresía actual en la conversación. Sirve sólo la imagen descargada por el servidor para la vista previa del mensaje, con el Content-Type real (JPEG, PNG o WebP), Cache-Control private, no-store y X-Content-Type-Options nosniff. Responde 404 si el mensaje no existe, está oculto para el usuario, no tiene imagen o el archivo almacenado no es una imagen permitida; nunca devuelve HTML ni expone la clave de almacenamiento.",
+                "operationId": "307d6fa1f0acf553b5db14f7022e9063",
+                "parameters": [
+                    {
+                        "name": "messageId",
+                        "in": "path",
+                        "description": "ID del mensaje",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 10
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Imagen privada de la vista previa",
+                        "content": {
+                            "image/jpeg": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            },
+                            "image/png": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            },
+                            "image/webp": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "El usuario no participa en la conversación"
+                    },
+                    "404": {
+                        "description": "Mensaje inexistente u oculto, o sin imagen de vista previa"
                     }
                 },
                 "security": [
@@ -2563,6 +2627,79 @@
                     }
                 }
             },
+            "LinkPreview": {
+                "type": "object",
+                "description": "Tarjeta de vista previa del primer enlace http(s) del mensaje. image_url apunta al endpoint autenticado /api/messages/{id}/preview-image o null; nunca incluye la clave de almacenamiento.",
+                "properties": {
+                    "url": {
+                        "type": "string",
+                        "example": "https://example.test/noticia"
+                    },
+                    "title": {
+                        "type": "string",
+                        "nullable": true,
+                        "maxLength": 200,
+                        "example": "Título de la página"
+                    },
+                    "description": {
+                        "type": "string",
+                        "nullable": true,
+                        "maxLength": 400,
+                        "example": "Descripción breve de la página."
+                    },
+                    "site_name": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": "Ejemplo"
+                    },
+                    "image_url": {
+                        "type": "string",
+                        "description": "URL relativa al host del endpoint autenticado que sirve la imagen privada; null si no hay imagen.",
+                        "nullable": true,
+                        "example": "/api/messages/10/preview-image"
+                    }
+                },
+                "required": [
+                    "url",
+                    "title",
+                    "description",
+                    "site_name",
+                    "image_url"
+                ]
+            },
+            "MessagePreviewEvent": {
+                "type": "object",
+                "description": "Evento message.preview emitido en el canal privado conversation.{id} al terminar el job de vista previa. Payload exacto { conversation_id, message_id, link_preview }; link_preview es null si no se pudo obtener.",
+                "properties": {
+                    "conversation_id": {
+                        "type": "integer",
+                        "example": 7
+                    },
+                    "message_id": {
+                        "type": "integer",
+                        "example": 12
+                    },
+                    "link_preview": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/LinkPreview"
+                            },
+                            {
+                                "type": "object",
+                                "nullable": true,
+                                "enum": [
+                                    null
+                                ]
+                            }
+                        ]
+                    }
+                },
+                "required": [
+                    "conversation_id",
+                    "message_id",
+                    "link_preview"
+                ]
+            },
             "ReactionSummary": {
                 "type": "object",
                 "description": "Contador por emoji visible para el usuario autenticado; nunca incluye identidades de terceros. Orden: primero los seis rápidos (👍, ❤️, 😂, 😮, 😢, 🙏) en ese orden y después el resto por count descendente y, en empate, por punto de código ascendente.",
@@ -2790,6 +2927,21 @@
                             }
                         ]
                     },
+                    "link_preview": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/LinkPreview"
+                            },
+                            {
+                                "type": "object",
+                                "nullable": true,
+                                "enum": [
+                                    null
+                                ]
+                            }
+                        ],
+                        "description": "Vista previa del primer enlace del mensaje; null en mensajes antiguos, sin enlace o mientras el job no termina."
+                    },
                     "reactions": {
                         "type": "array",
                         "description": "Contadores con cualquier emoji válido; orden: seis rápidos primero y después count descendente con desempate por punto de código. [] sin reacciones.",
@@ -2823,7 +2975,7 @@
             },
             "MessageEventPayload": {
                 "type": "object",
-                "description": "Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions y mentions dentro del mensaje; las menciones sólo exponen id y nombre.",
+                "description": "Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions y link_preview dentro del mensaje; las menciones sólo exponen id y nombre.",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -2870,6 +3022,21 @@
                             }
                         ]
                     },
+                    "link_preview": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/LinkPreview"
+                            },
+                            {
+                                "type": "object",
+                                "nullable": true,
+                                "enum": [
+                                    null
+                                ]
+                            }
+                        ],
+                        "description": "null en mensajes recién creados hasta que llegue message.preview o en mensajes sin enlace."
+                    },
                     "reactions": {
                         "type": "array",
                         "description": "[] en mensajes recién creados.",
@@ -2900,6 +3067,7 @@
                     "type",
                     "reply_to_message_id",
                     "attachment",
+                    "link_preview",
                     "reactions",
                     "mentions",
                     "user",

@@ -5,17 +5,20 @@ namespace App\Http\Controllers;
 use App\Events\MessageRead;
 use App\Events\MessageSent;
 use App\Events\NewMessageNotification;
+use App\Jobs\FetchLinkPreview;
 use App\Models\Conversation;
 use App\Models\ConversationParticipant;
 use App\Models\Message;
 use App\Models\User;
 use App\Support\AvatarUrls;
+use App\Support\LinkPreviewFetcher;
 use App\Support\MediaMimeDetector;
 use App\Support\MessagePresenter;
 use App\Support\MessageReactions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -224,7 +227,7 @@ class ChatController extends Controller
     #[OA\Post(
         path: '/api/conversations/{conversationId}/messages',
         summary: 'Enviar mensaje',
-        description: 'Crea texto JSON o un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, menciones {id,name} y unread_count calculado en servidor.',
+        description: 'Crea texto JSON o un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, menciones {id,name} y unread_count calculado en servidor.',
         tags: ['Mensajes'],
         parameters: [
             new OA\Parameter(
@@ -387,6 +390,21 @@ class ChatController extends Controller
         foreach ($conversation->participants()->where('users.id', '!=', $user->id)->get() as $participant) {
             broadcast(new NewMessageNotification($message, $participant->id));
         }
+
+        // La vista previa se obtiene en segundo plano después del commit; un
+        // fallo al encolar no invalida el mensaje ya guardado.
+        $previewUrl = LinkPreviewFetcher::extractFirstUrl($text);
+        if ($previewUrl !== null) {
+            try {
+                FetchLinkPreview::dispatch((int) $message->id, $previewUrl)->afterCommit();
+            } catch (\Throwable $exception) {
+                Log::warning('No se pudo encolar la vista previa del mensaje.', [
+                    'message_id' => $message->id,
+                    'exception' => $exception::class,
+                ]);
+            }
+        }
+
         return response()->json($this->messageData($message, $user->id, []), 201);
     }
 
@@ -699,6 +717,84 @@ class ChatController extends Controller
             'Content-Type' => $message->attachment->mime_type,
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    #[OA\Get(
+        path: '/api/messages/{messageId}/preview-image',
+        summary: 'Obtener imagen de vista previa del enlace',
+        description: 'Requiere sesión y membresía actual en la conversación. Sirve sólo la imagen descargada por el servidor para la vista previa del mensaje, con el Content-Type real (JPEG, PNG o WebP), Cache-Control private, no-store y X-Content-Type-Options nosniff. Responde 404 si el mensaje no existe, está oculto para el usuario, no tiene imagen o el archivo almacenado no es una imagen permitida; nunca devuelve HTML ni expone la clave de almacenamiento.',
+        tags: ['Mensajes'],
+        parameters: [
+            new OA\Parameter(
+                name: 'messageId',
+                in: 'path',
+                required: true,
+                description: 'ID del mensaje',
+                schema: new OA\Schema(type: 'integer', example: 10)
+            ),
+        ],
+        responses: [
+            new OA\Response(response: 200, description: 'Imagen privada de la vista previa', content: [
+                new OA\MediaType(mediaType: 'image/jpeg', schema: new OA\Schema(type: 'string', format: 'binary')),
+                new OA\MediaType(mediaType: 'image/png', schema: new OA\Schema(type: 'string', format: 'binary')),
+                new OA\MediaType(mediaType: 'image/webp', schema: new OA\Schema(type: 'string', format: 'binary')),
+            ]),
+            new OA\Response(response: 401, description: 'No autenticado'),
+            new OA\Response(response: 403, description: 'El usuario no participa en la conversación'),
+            new OA\Response(response: 404, description: 'Mensaje inexistente u oculto, o sin imagen de vista previa'),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
+    public function previewImage(int $messageId)
+    {
+        $user = Auth::user();
+        $message = Message::with('conversation')->find($messageId);
+        if (!$message || !$message->conversation) {
+            return response()->json(['message' => 'Imagen no encontrada.'], 404);
+        }
+        if (!$message->conversation->isMember($user->id)) {
+            return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
+        }
+        if ($message->isDeletedBy($user->id)) {
+            return response()->json(['message' => 'Imagen no encontrada.'], 404);
+        }
+
+        $key = $message->link_preview_image;
+        $filename = is_string($key) && str_starts_with($key, 'link-previews/')
+            ? substr($key, strlen('link-previews/'))
+            : '';
+        $extension = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        if ($filename === ''
+            || basename($filename) !== $filename
+            || !in_array($extension, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+            return response()->json(['message' => 'Imagen no encontrada.'], 404);
+        }
+
+        $disk = Storage::disk('local');
+        if (!$disk->exists($key)) {
+            return response()->json(['message' => 'Imagen no encontrada.'], 404);
+        }
+
+        $allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+        $actualMime = (new \finfo(FILEINFO_MIME_TYPE))->file($disk->path($key));
+        if (!is_string($actualMime) || !in_array($actualMime, $allowedMimes, true)) {
+            return response()->json(['message' => 'Imagen no encontrada.'], 404);
+        }
+
+        $stream = $disk->readStream($key);
+        if (!is_resource($stream)) {
+            return response()->json(['message' => 'Imagen no encontrada.'], 404);
+        }
+
+        return response()->stream(function () use ($stream): void {
+            fpassthru($stream);
+            fclose($stream);
+        }, 200, [
+            'Content-Type' => $actualMime,
+            'Content-Disposition' => 'inline',
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
         ]);
     }
 
