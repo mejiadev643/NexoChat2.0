@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Message;
 use App\Models\MessageMention;
+use App\Models\Sticker;
 use App\Models\User;
 
 /**
@@ -45,6 +46,8 @@ final class MessagePresenter
             $mentions->load('user');
         }
 
+        $sticker = $message->sticker;
+
         return [
             'id' => $message->id,
             'conversation_id' => $message->conversation_id,
@@ -62,6 +65,7 @@ final class MessagePresenter
                 'name' => $message->attachment->original_name, 'mime_type' => $message->attachment->mime_type,
                 'size_bytes' => $message->attachment->size_bytes,
             ] : null,
+            'sticker' => $sticker instanceof Sticker ? StickerPresenter::summary($sticker) : null,
             'link_preview' => LinkPreviewPresenter::forMessage($message),
             'reactions' => $reactions,
             'mentions' => $mentions->map(fn (MessageMention $mention) => [

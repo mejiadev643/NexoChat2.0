@@ -8,6 +8,7 @@ use App\Http\Controllers\GroupController;
 use App\Http\Controllers\MessageReactionController;
 use App\Http\Controllers\PinnedMessageController;
 use App\Http\Controllers\ProfileAvatarController;
+use App\Http\Controllers\StickerController;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -70,6 +71,17 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('throttle:message-reactions');
     Route::delete('/messages/{messageId}/reaction', [MessageReactionController::class, 'destroy'])
         ->middleware('throttle:message-reactions');
+
+    // Stickers
+    Route::get('/stickers', [StickerController::class, 'index']);
+    Route::post('/stickers', [StickerController::class, 'store']);
+    Route::patch('/stickers/{stickerId}', [StickerController::class, 'update']);
+    Route::delete('/stickers/{stickerId}', [StickerController::class, 'destroy']);
+    Route::post('/stickers/{stickerId}/copy', [StickerController::class, 'copy']);
+    Route::get('/stickers/{stickerId}/image', [StickerController::class, 'image'])
+        ->name('stickers.image');
+    Route::post('/sticker-collections', [StickerController::class, 'storeCollection']);
+    Route::delete('/sticker-collections/{collectionId}', [StickerController::class, 'destroyCollection']);
 
     // Prueba de vida de la sesión
     Route::get('/ping', [AuthController::class, 'ping']);

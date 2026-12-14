@@ -73,6 +73,22 @@ class User extends Authenticatable
     }
 
     /**
+     * Colecciones de stickers del usuario.
+     */
+    public function stickerCollections(): HasMany
+    {
+        return $this->hasMany(StickerCollection::class);
+    }
+
+    /**
+     * Stickers propios del usuario.
+     */
+    public function stickers(): HasMany
+    {
+        return $this->hasMany(Sticker::class);
+    }
+
+    /**
      * URL autenticada para servir el avatar privado, o null si no hay imagen segura.
      */
     public function getAvatarUrlAttribute(): ?string

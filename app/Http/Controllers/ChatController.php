@@ -9,6 +9,7 @@ use App\Jobs\FetchLinkPreview;
 use App\Models\Conversation;
 use App\Models\ConversationParticipant;
 use App\Models\Message;
+use App\Models\Sticker;
 use App\Models\User;
 use App\Support\AvatarUrls;
 use App\Support\LinkPreviewFetcher;
@@ -70,12 +71,14 @@ class ChatController extends Controller
                 'participants',
                 'latestMessage.user',
                 'latestMessage.attachment',
+                'latestMessage.sticker',
                 'latestMessage.deletedByUsers',
                 'latestMessage.replyTo.user',
                 'latestMessage.replyTo.deletedByUsers',
                 'latestMessage.mentions.user',
                 'pinnedMessage.message.user',
                 'pinnedMessage.message.attachment',
+                'pinnedMessage.message.sticker',
                 'pinnedMessage.message.deletedByUsers',
                 'pinnedMessage.message.replyTo.user',
                 'pinnedMessage.message.replyTo.deletedByUsers',
@@ -201,14 +204,14 @@ class ChatController extends Controller
             // Paginación por cursor de ID: sin solapes ni omisiones y ascendente.
             $messages = $visible
                 ->where('id', '<', $beforeId)
-                ->with(['user', 'attachment', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
+                ->with(['user', 'attachment', 'sticker', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
                 ->orderByDesc('id')->limit($limit)->get()->reverse()->values();
         } else {
             $this->persistRead($conversation, $user->id);
             // Orden por ID, igual que el cursor `before_id`, para que una
             // `created_at` retroactiva no rompa la continuidad del historial.
             $messages = $visible
-                ->with(['user', 'attachment', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
+                ->with(['user', 'attachment', 'sticker', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
                 ->orderByDesc('id')->limit($limit)->get()->reverse()->values();
         }
 
@@ -227,7 +230,7 @@ class ChatController extends Controller
     #[OA\Post(
         path: '/api/conversations/{conversationId}/messages',
         summary: 'Enviar mensaje',
-        description: 'Crea texto JSON o un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, menciones {id,name} y unread_count calculado en servidor.',
+        description: 'Crea texto JSON, un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes o un mensaje de sticker con `sticker_id`. `sticker_id` es exclusivo: no se puede combinar con content, caption ni adjunto (422) y el sticker debe pertenecer al emisor (422 si es ajeno); se guarda como type `sticker` con content vacío y `sticker: {id, image_url}` en la serialización. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, sticker {id,image_url}, menciones {id,name} y unread_count calculado en servidor.',
         tags: ['Mensajes'],
         parameters: [
             new OA\Parameter(
@@ -241,14 +244,16 @@ class ChatController extends Controller
         requestBody: new OA\RequestBody(
             required: true,
             content: [
-                new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object', required: ['content'], properties: [
-                    new OA\Property(property: 'content', type: 'string', maxLength: 1000, example: 'Hola, ¿cómo estás?'),
-                    new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio'], description: 'Sólo sin adjunto. `audio` sin archivo responde 422; con adjunto el tipo se deriva del MIME y este campo se ignora.'),
+                new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object', properties: [
+                    new OA\Property(property: 'content', type: 'string', maxLength: 1000, example: 'Hola, ¿cómo estás?', description: 'Texto del mensaje (o vacío/ausente cuando se envía sticker_id).'),
+                    new OA\Property(property: 'sticker_id', type: 'integer', minimum: 1, nullable: true, description: 'Sticker propio a enviar. Exclusivo: sin content, caption ni adjunto; responde 422 si se combina o el sticker es ajeno. El servidor guarda type=sticker y content="".'),
+                    new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio'], description: 'Sólo sin adjunto ni sticker. `audio` y `sticker` sin archivo/sticker_id responden 422; con adjunto o sticker_id el tipo se deriva en servidor y este campo se ignora.'),
                     new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
                     new OA\Property(property: 'mentions', type: 'array', maxItems: 100, description: 'Opcional. IDs de miembros actuales del grupo a mencionar; se deduplican, no pueden incluir al autor y sólo se aceptan en grupos (en directas responde 422).', items: new OA\Items(type: 'integer')),
                 ])),
-                new OA\MediaType(mediaType: 'multipart/form-data', schema: new OA\Schema(type: 'object', required: ['attachment'], properties: [
+                new OA\MediaType(mediaType: 'multipart/form-data', schema: new OA\Schema(type: 'object', properties: [
                     new OA\Property(property: 'attachment', type: 'string', format: 'binary'),
+                    new OA\Property(property: 'sticker_id', type: 'integer', minimum: 1, nullable: true, description: 'Sticker propio a enviar; exclusivo y sin adjunto ni caption.'),
                     new OA\Property(property: 'caption', type: 'string', maxLength: 1000, nullable: true, description: 'Texto opcional del mensaje.'),
                     new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
                     new OA\Property(property: 'mentions', type: 'array', maxItems: 100, description: 'Opcional. IDs de miembros actuales del grupo a mencionar; se deduplican, no pueden incluir al autor y sólo se aceptan en grupos (en directas responde 422).', items: new OA\Items(type: 'integer')),
@@ -265,7 +270,7 @@ class ChatController extends Controller
             new OA\Response(response: 403, description: 'El usuario no participa en la conversación'),
             new OA\Response(
                 response: 422,
-                description: 'Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100 o menciones en conversación directa',
+                description: 'Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100, menciones en conversación directa, sticker_id combinado con texto/adjunto o sticker ajeno/inexistente',
                 content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
             ),
         ],
@@ -274,27 +279,55 @@ class ChatController extends Controller
     public function sendMessage(Request $request, $conversationId)
     {
         $hasAttachment = $request->hasFile('attachment');
+        // `sticker_id` es exclusivo: no se combina con content, caption ni adjunto.
+        $hasSticker = $request->exists('sticker_id')
+            && $request->input('sticker_id') !== null
+            && $request->input('sticker_id') !== '';
         $validator = Validator::make($request->all(), [
-            'content' => $hasAttachment ? 'prohibited' : 'nullable|string|max:1000',
-            'caption' => $hasAttachment ? 'sometimes|nullable|string|max:1000' : 'prohibited',
-            'type' => 'sometimes|in:text,image,video,file,audio',
+            'sticker_id' => 'sometimes|nullable|integer|min:1',
+            'content' => $hasSticker || $hasAttachment ? 'prohibited' : 'nullable|string|max:1000',
+            'caption' => $hasSticker ? 'prohibited' : ($hasAttachment ? 'sometimes|nullable|string|max:1000' : 'prohibited'),
+            'type' => 'sometimes|in:text,image,video,file,audio,sticker',
             'file_path' => 'prohibited',
             'reply_to_message_id' => 'sometimes|nullable|integer|exists:messages,id',
             'mentions' => 'sometimes|array|max:100',
             'mentions.*' => 'integer',
-            'attachment' => 'sometimes|file|max:25600',
+            'attachment' => $hasSticker ? 'prohibited' : 'sometimes|file|max:25600',
         ]);
         if ($validator->fails()) return response()->json(['message' => 'Error de validación', 'errors' => $validator->errors()], 422);
         $data = $validator->validated();
-        // El adjunto usa caption opcional; los mensajes JSON mantienen content.
-        $text = trim((string) ($hasAttachment ? ($data['caption'] ?? '') : ($data['content'] ?? '')));
-        if (!$hasAttachment && $text === '') {
+        // Exclusividad defensiva por si el cliente envía texto vacío o archivos extra.
+        if ($hasSticker) {
+            foreach (['content', 'caption'] as $field) {
+                if (isset($data[$field]) && is_string($data[$field]) && trim($data[$field]) !== '') {
+                    return response()->json([
+                        'message' => 'Error de validación',
+                        'errors' => ['sticker_id' => ['Un sticker no se puede combinar con texto ni adjuntos.']],
+                    ], 422);
+                }
+            }
+            if (count($request->allFiles()) > 0) {
+                return response()->json([
+                    'message' => 'Error de validación',
+                    'errors' => ['sticker_id' => ['Un sticker no se puede combinar con texto ni adjuntos.']],
+                ], 422);
+            }
+        }
+        // El adjunto usa caption opcional; los mensajes JSON mantienen content;
+        // un mensaje de sticker lleva content vacío.
+        $text = $hasSticker
+            ? ''
+            : trim((string) ($hasAttachment ? ($data['caption'] ?? '') : ($data['content'] ?? '')));
+        if (!$hasSticker && !$hasAttachment && $text === '') {
             return response()->json(['message' => 'Error de validación', 'errors' => ['content' => ['El mensaje no puede estar vacío.']]], 422);
         }
         // Un audio sin archivo no tiene contenido que reproducir; con adjunto el
         // tipo se deriva del MIME detectado y el valor enviado se ignora.
-        if (!$hasAttachment && ($data['type'] ?? null) === 'audio') {
+        if (!$hasSticker && !$hasAttachment && ($data['type'] ?? null) === 'audio') {
             return response()->json(['message' => 'Error de validación', 'errors' => ['type' => ['Un mensaje de audio requiere un adjunto de audio.']]], 422);
+        }
+        if (!$hasSticker && !$hasAttachment && ($data['type'] ?? null) === 'sticker') {
+            return response()->json(['message' => 'Error de validación', 'errors' => ['type' => ['Un mensaje de sticker requiere sticker_id.']]], 422);
         }
         if (count($request->allFiles()) > 1 || (count($request->allFiles()) === 1 && !$request->hasFile('attachment'))) {
             return response()->json(['message' => 'Sólo se permite un adjunto por mensaje.', 'errors' => ['attachment' => ['Adjunto no válido.']]], 422);
@@ -304,6 +337,19 @@ class ChatController extends Controller
         $conversation = Conversation::findOrFail($conversationId);
         if (!$conversation->isMember($user->id)) return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
         if ($conversation->is_group && $conversation->archived_at) return response()->json(['message' => 'El grupo está archivado en modo lectura.'], 403);
+
+        $sticker = null;
+        if ($hasSticker) {
+            $sticker = Sticker::whereKey((int) $data['sticker_id'])
+                ->where('user_id', $user->id)
+                ->first();
+            if (!$sticker) {
+                return response()->json([
+                    'message' => 'Error de validación',
+                    'errors' => ['sticker_id' => ['El sticker no existe o no te pertenece.']],
+                ], 422);
+            }
+        }
 
         // Menciones: sólo grupos, a miembros actuales distintos del autor y sin
         // duplicados. Se revalidan dentro de la transacción antes de insertar.
@@ -324,7 +370,7 @@ class ChatController extends Controller
         if ($file && $attachment instanceof \Illuminate\Http\JsonResponse) return $attachment;
         $key = null;
         try {
-            $result = DB::transaction(function () use ($data, $text, $file, $attachment, $conversation, $user, $mentionIds, &$key) {
+            $result = DB::transaction(function () use ($data, $text, $file, $attachment, $conversation, $user, $mentionIds, $sticker, &$key) {
                 // La conversación se bloquea para que la validación de
                 // membresía y la inserción ocurran sobre el mismo estado.
                 $lockedConversation = Conversation::whereKey($conversation->id)->lockForUpdate()->first();
@@ -341,21 +387,35 @@ class ChatController extends Controller
                 if ($lockedConversation->is_group && $lockedConversation->archived_at) {
                     return ['response' => response()->json(['message' => 'El grupo está archivado en modo lectura.'], 403)];
                 }
+                // Revalida propiedad del sticker y bloquea la fila frente a un borrado concurrente.
+                $lockedSticker = null;
+                if ($sticker) {
+                    $lockedSticker = Sticker::whereKey($sticker->id)->where('user_id', $user->id)->lockForUpdate()->first();
+                    if (!$lockedSticker) {
+                        return ['response' => response()->json([
+                            'message' => 'Error de validación',
+                            'errors' => ['sticker_id' => ['El sticker no existe o no te pertenece.']],
+                        ], 422)];
+                    }
+                }
                 // Revalidación transaccional: un miembro pudo salir o ser
                 // borrado entre la validación inicial y la inserción.
                 if ($mentionError = $this->validateMentions($lockedConversation, (int) $user->id, $mentionIds, true)) {
                     return ['response' => $mentionError];
                 }
 
-                $messageType = $file
-                    ? (str_starts_with($attachment['mime'], 'image/') ? 'image'
-                        : (str_starts_with($attachment['mime'], 'video/') ? 'video'
-                            : (str_starts_with($attachment['mime'], 'audio/') ? 'audio' : 'file')))
-                    : ($data['type'] ?? 'text');
+                $messageType = $lockedSticker
+                    ? 'sticker'
+                    : ($file
+                        ? (str_starts_with($attachment['mime'], 'image/') ? 'image'
+                            : (str_starts_with($attachment['mime'], 'video/') ? 'video'
+                                : (str_starts_with($attachment['mime'], 'audio/') ? 'audio' : 'file')))
+                        : ($data['type'] ?? 'text'));
                 $message = Message::create([
                     'conversation_id' => $lockedConversation->id, 'user_id' => $user->id,
                     'content' => $text, 'type' => $messageType,
                     'reply_to_message_id' => $data['reply_to_message_id'] ?? null,
+                    'sticker_id' => $lockedSticker?->id,
                 ]);
                 if ($file) {
                     $key = 'message-attachments/'.Str::uuid().'.'.$attachment['extension'];
@@ -385,7 +445,7 @@ class ChatController extends Controller
 
         if (isset($result['response'])) return $result['response'];
         $message = $result['message'];
-        $message->load(['user', 'attachment', 'replyTo.user', 'replyTo.deletedByUsers', 'mentions.user']);
+        $message->load(['user', 'attachment', 'sticker', 'replyTo.user', 'replyTo.deletedByUsers', 'mentions.user']);
         event(new MessageSent($message));
         foreach ($conversation->participants()->where('users.id', '!=', $user->id)->get() as $participant) {
             broadcast(new NewMessageNotification($message, $participant->id));
@@ -543,12 +603,14 @@ class ChatController extends Controller
             'participants',
             'latestMessage.user',
             'latestMessage.attachment',
+            'latestMessage.sticker',
             'latestMessage.deletedByUsers',
             'latestMessage.replyTo.user',
             'latestMessage.replyTo.deletedByUsers',
             'latestMessage.mentions.user',
             'pinnedMessage.message.user',
             'pinnedMessage.message.attachment',
+            'pinnedMessage.message.sticker',
             'pinnedMessage.message.deletedByUsers',
             'pinnedMessage.message.replyTo.user',
             'pinnedMessage.message.replyTo.deletedByUsers',

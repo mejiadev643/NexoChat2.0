@@ -4,8 +4,10 @@ namespace App\Events;
 
 use App\Models\Message;
 use App\Models\MessageMention;
+use App\Models\Sticker;
 use App\Support\AvatarUrls;
 use App\Support\LinkPreviewPresenter;
+use App\Support\StickerPresenter;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
@@ -30,7 +32,7 @@ class MessageSent implements ShouldBroadcastNow
 
     public function broadcastWith(): array
     {
-        $message = $this->message->loadMissing(['user', 'attachment', 'mentions.user']);
+        $message = $this->message->loadMissing(['user', 'attachment', 'sticker', 'mentions.user']);
         return [
             'message' => [
                 'id' => $message->id,
@@ -44,6 +46,9 @@ class MessageSent implements ShouldBroadcastNow
                     'mime_type' => $message->attachment->mime_type,
                     'size_bytes' => $message->attachment->size_bytes,
                 ] : null,
+                'sticker' => $message->sticker instanceof Sticker
+                    ? StickerPresenter::summary($message->sticker)
+                    : null,
                 'link_preview' => LinkPreviewPresenter::forMessage($message),
                 // Mensaje recién creado: el modelo del cliente siempre incluye reactions.
                 'reactions' => [],

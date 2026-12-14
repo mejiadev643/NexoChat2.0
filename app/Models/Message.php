@@ -13,7 +13,7 @@ class Message extends Model
 {
     protected $fillable = [
         'conversation_id', 'user_id', 'content', 'type', 'file_path', 'is_read',
-        'reply_to_message_id', 'link_preview', 'link_preview_image',
+        'reply_to_message_id', 'sticker_id', 'link_preview', 'link_preview_image',
     ];
 
     protected $hidden = ['file_path', 'link_preview_image'];
@@ -41,6 +41,14 @@ class Message extends Model
     public function attachment(): \Illuminate\Database\Eloquent\Relations\HasOne
     {
         return $this->hasOne(MessageAttachment::class);
+    }
+
+    /**
+     * Sticker enviado con el mensaje (null si no es un mensaje de sticker).
+     */
+    public function sticker(): BelongsTo
+    {
+        return $this->belongsTo(Sticker::class);
     }
 
     public function deletedByUsers(): BelongsToMany

@@ -334,17 +334,71 @@ use OpenApi\Attributes as OA;
     ]
 )]
 #[OA\Schema(
+    schema: 'StickerSummary',
+    description: 'Sticker embebido en un mensaje (REST y eventos). Sólo expone id y la URL relativa del endpoint autenticado; nunca la clave de almacenamiento.',
+    type: 'object',
+    required: ['id', 'image_url'],
+    properties: [
+        new OA\Property(property: 'id', type: 'integer', example: 5),
+        new OA\Property(property: 'image_url', type: 'string', nullable: true, example: '/api/stickers/5/image'),
+    ]
+)]
+#[OA\Schema(
+    schema: 'Sticker',
+    description: 'Sticker propio serializado. image_url es relativo al endpoint autenticado o null; nunca incluye storage_key.',
+    type: 'object',
+    required: ['id', 'image_url', 'is_favorite', 'collection_id'],
+    properties: [
+        new OA\Property(property: 'id', type: 'integer', example: 5),
+        new OA\Property(property: 'image_url', type: 'string', nullable: true, example: '/api/stickers/5/image'),
+        new OA\Property(property: 'is_favorite', type: 'boolean', example: false),
+        new OA\Property(property: 'collection_id', type: 'integer', nullable: true, example: 3),
+    ]
+)]
+#[OA\Schema(
+    schema: 'StickerCollection',
+    description: 'Colección propia con sus stickers en orden estable.',
+    type: 'object',
+    required: ['id', 'name', 'stickers'],
+    properties: [
+        new OA\Property(property: 'id', type: 'integer', example: 3),
+        new OA\Property(property: 'name', type: 'string', maxLength: 60, example: 'Favoritos del equipo'),
+        new OA\Property(property: 'stickers', type: 'array', items: new OA\Items(ref: '#/components/schemas/Sticker')),
+    ]
+)]
+#[OA\Schema(
+    schema: 'StickerCollectionSummary',
+    description: 'Colección recién creada.',
+    type: 'object',
+    required: ['id', 'name'],
+    properties: [
+        new OA\Property(property: 'id', type: 'integer', example: 3),
+        new OA\Property(property: 'name', type: 'string', maxLength: 60, example: 'Favoritos del equipo'),
+    ]
+)]
+#[OA\Schema(
+    schema: 'StickersIndexResponse',
+    description: 'Favoritos propios (independientes de la colección) y colecciones del usuario con sus stickers.',
+    type: 'object',
+    required: ['favorites', 'collections'],
+    properties: [
+        new OA\Property(property: 'favorites', type: 'array', items: new OA\Items(ref: '#/components/schemas/Sticker')),
+        new OA\Property(property: 'collections', type: 'array', items: new OA\Items(ref: '#/components/schemas/StickerCollection')),
+    ]
+)]
+#[OA\Schema(
     schema: 'Message',
     type: 'object',
     properties: [
         new OA\Property(property: 'id', type: 'integer', example: 10),
         new OA\Property(property: 'conversation_id', type: 'integer', example: 3),
         new OA\Property(property: 'user_id', type: 'integer', example: 1),
-        new OA\Property(property: 'content', type: 'string', example: 'Hola, ¿cómo estás?'),
-        new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio'], example: 'text', description: 'Con adjunto se deriva del MIME detectado en servidor. `audio` no implica validación de duración: el servidor no analiza el audio y el tope de 120 s es sólo de UI (D5).'),
+        new OA\Property(property: 'content', type: 'string', example: 'Hola, ¿cómo estás?', description: 'Vacío ("") cuando type = sticker.'),
+        new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio', 'sticker'], example: 'text', description: 'Con adjunto se deriva del MIME detectado en servidor; con sticker_id el servidor fija `sticker`. `audio` no implica validación de duración: el servidor no analiza el audio y el tope de 120 s es sólo de UI (D5).'),
         new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
         new OA\Property(property: 'reply_to', ref: '#/components/schemas/MessageReplyPreview', nullable: true),
         new OA\Property(property: 'attachment', ref: '#/components/schemas/MessageAttachment', nullable: true),
+        new OA\Property(property: 'sticker', ref: '#/components/schemas/StickerSummary', nullable: true, description: 'Sticker del mensaje o null; nunca incluye storage_key.'),
         new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true, description: 'Vista previa del primer enlace del mensaje; null en mensajes antiguos, sin enlace o mientras el job no termina.'),
         new OA\Property(property: 'reactions', type: 'array', items: new OA\Items(ref: '#/components/schemas/ReactionSummary'), description: 'Contadores con cualquier emoji válido; orden: seis rápidos primero y después count descendente con desempate por punto de código. [] sin reacciones.'),
         new OA\Property(property: 'mentions', type: 'array', items: new OA\Items(ref: '#/components/schemas/MessageMention'), description: 'Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.'),
@@ -356,17 +410,18 @@ use OpenApi\Attributes as OA;
 )]
 #[OA\Schema(
     schema: 'MessageEventPayload',
-    description: 'Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions y link_preview dentro del mensaje; las menciones sólo exponen id y nombre.',
+    description: 'Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions, sticker y link_preview dentro del mensaje; las menciones sólo exponen id y nombre y sticker nunca incluye storage_key.',
     type: 'object',
-    required: ['id', 'conversation_id', 'user_id', 'content', 'type', 'reply_to_message_id', 'attachment', 'link_preview', 'reactions', 'mentions', 'user', 'created_at'],
+    required: ['id', 'conversation_id', 'user_id', 'content', 'type', 'reply_to_message_id', 'attachment', 'sticker', 'link_preview', 'reactions', 'mentions', 'user', 'created_at'],
     properties: [
         new OA\Property(property: 'id', type: 'integer', example: 10),
         new OA\Property(property: 'conversation_id', type: 'integer', example: 3),
         new OA\Property(property: 'user_id', type: 'integer', example: 1),
-        new OA\Property(property: 'content', type: 'string', example: 'Hola, ¿cómo estás?'),
-        new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio'], example: 'text'),
+        new OA\Property(property: 'content', type: 'string', example: 'Hola, ¿cómo estás?', description: 'Vacío ("") cuando type = sticker.'),
+        new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio', 'sticker'], example: 'text'),
         new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
         new OA\Property(property: 'attachment', ref: '#/components/schemas/MessageAttachment', nullable: true),
+        new OA\Property(property: 'sticker', ref: '#/components/schemas/StickerSummary', nullable: true, description: 'Sticker del mensaje o null; nunca incluye storage_key.'),
         new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true, description: 'null en mensajes recién creados hasta que llegue message.preview o en mensajes sin enlace.'),
         new OA\Property(property: 'reactions', type: 'array', items: new OA\Items(ref: '#/components/schemas/ReactionSummary'), description: '[] en mensajes recién creados.'),
         new OA\Property(property: 'mentions', type: 'array', items: new OA\Items(ref: '#/components/schemas/MessageMention'), description: 'Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.'),
