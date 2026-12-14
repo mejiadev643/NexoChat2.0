@@ -54,6 +54,10 @@ return [
 
     'url' => env('APP_URL', 'http://localhost'),
 
+    // Sin FRONTEND_URL explícito se usa el origen real de la petición (LAN o
+    // localhost) para que el enlace del correo apunte al frontend correcto.
+    'frontend_url' => env('FRONTEND_URL'),
+
     /*
     |--------------------------------------------------------------------------
     | Application Timezone

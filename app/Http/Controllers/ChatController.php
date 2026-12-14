@@ -9,193 +9,553 @@ use App\Models\Conversation;
 use App\Models\ConversationParticipant;
 use App\Models\Message;
 use App\Models\User;
+use App\Support\AvatarUrls;
+use App\Support\MediaMimeDetector;
+use App\Support\MessagePresenter;
+use App\Support\MessageReactions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use OpenApi\Attributes as OA;
 
 class ChatController extends Controller
 {
+    /**
+     * Lista las conversaciones del usuario autenticado.
+     */
+    #[OA\Get(
+        path: '/api/conversations',
+        summary: 'Listar conversaciones',
+        description: 'Devuelve las conversaciones del usuario con participantes, último mensaje, mensaje fijado (o null) y mensajes sin leer. Excluye las conversaciones que el usuario eliminó de su lista (deleted_at propio) y aquéllas sin ningún mensaje visible para él (también se excluyen los mensajes ocultos por deleted_messages); aplica a directas y grupos. unread_count, latest_message y pinned_message no cambian por este filtro.',
+        tags: ['Conversaciones'],
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Conversaciones del usuario',
+                content: new OA\JsonContent(
+                    type: 'array',
+                    items: new OA\Items(ref: '#/components/schemas/Conversation')
+                )
+            ),
+            new OA\Response(response: 401, description: 'No autenticado'),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
     public function conversations()
     {
         $user = Auth::user();
-
         $conversations = $user->conversations()
-            ->with(['participants', 'latestMessage'])
+            // Sólo la propia marca: otros participantes conservan su chat.
+            ->wherePivotNull('deleted_at')
+            // Chats vacíos o con todos sus mensajes ocultos por el usuario no
+            // aparecen; se resuelve en la misma consulta (sin N+1).
+            ->whereExists(function ($query) use ($user) {
+                $query->select(DB::raw(1))
+                    ->from('messages')
+                    ->whereColumn('messages.conversation_id', 'conversations.id')
+                    ->whereNotExists(function ($deleted) use ($user) {
+                        $deleted->select(DB::raw(1))
+                            ->from('deleted_messages')
+                            ->whereColumn('deleted_messages.message_id', 'messages.id')
+                            ->where('deleted_messages.user_id', $user->id);
+                    });
+            })
+            ->with([
+                'participants',
+                'latestMessage.user',
+                'latestMessage.attachment',
+                'latestMessage.deletedByUsers',
+                'latestMessage.replyTo.user',
+                'latestMessage.replyTo.deletedByUsers',
+                'latestMessage.mentions.user',
+                'pinnedMessage.message.user',
+                'pinnedMessage.message.attachment',
+                'pinnedMessage.message.deletedByUsers',
+                'pinnedMessage.message.replyTo.user',
+                'pinnedMessage.message.replyTo.deletedByUsers',
+                'pinnedMessage.message.mentions.user',
+            ])
             ->withCount(['messages as unread_count' => function ($query) use ($user) {
                 $query->where('user_id', '!=', $user->id)
-                    ->whereDoesntHave('deletedByUsers', function ($q) use ($user) {
-                        $q->where('user_id', $user->id);
-                    })
+                    ->whereDoesntHave('deletedByUsers', fn ($q) => $q->where('user_id', $user->id))
                     ->where('created_at', '>', function ($q) use ($user) {
-                        $q->select('last_read_at')
-                            ->from('conversation_participants')
-                            ->whereColumn('conversation_id', 'conversations.id')
-                            ->where('user_id', $user->id);
+                        $q->select('last_read_at')->from('conversation_participants')
+                            ->whereColumn('conversation_id', 'conversations.id')->where('user_id', $user->id);
                     });
-            }])
-            ->orderByDesc(function ($query) {
-                $query->select('created_at')
-                    ->from('messages')
-                    ->whereColumn('conversation_id', 'conversations.id')
-                    ->orderByDesc('created_at')
-                    ->limit(1);
-            })
-            ->get();
+            }])->orderByDesc(function ($query) {
+                $query->select('created_at')->from('messages')->whereColumn('conversation_id', 'conversations.id')->orderByDesc('created_at')->limit(1);
+            })->get();
 
-        return response()->json($conversations);
+        // Una sola consulta agregada para las reacciones de todos los últimos
+        // mensajes y de los mensajes fijados de la lista.
+        $latestIds = $conversations->pluck('latestMessage')->filter()->pluck('id')->all();
+        $pinnedIds = $conversations->pluck('pinnedMessage')->filter()->pluck('message_id')->all();
+        $reactionSummaries = MessageReactions::summariesFor([...$latestIds, ...$pinnedIds], (int) $user->id);
+
+        return response()->json($conversations->map(fn (Conversation $conversation) => [
+            'id' => $conversation->id, 'name' => $conversation->name, 'is_group' => $conversation->is_group,
+            'avatar_url' => AvatarUrls::forConversation($conversation), 'created_by' => $conversation->created_by,
+            'archived_at' => $conversation->archived_at, 'unread_count' => $conversation->unread_count,
+            'participants' => $conversation->participants->map(fn (User $participant) => [
+                'id' => $participant->id, 'name' => $participant->name, 'avatar_url' => AvatarUrls::forUser($participant),
+                'is_online' => $participant->isOnline(), 'role' => $participant->pivot->role,
+            ])->values(),
+            'latest_message' => $conversation->latestMessage
+                ? $this->messageData($conversation->latestMessage, $user->id, $reactionSummaries[$conversation->latestMessage->id] ?? [])
+                : null,
+            'pinned_message' => $conversation->pinnedMessage?->message
+                ? $this->messageData($conversation->pinnedMessage->message, $user->id, $reactionSummaries[$conversation->pinnedMessage->message->id] ?? [])
+                : null,
+        ]));
     }
 
-    public function messages($conversationId)
+    /**
+     * Devuelve una página de mensajes visibles de la conversación.
+     *
+     * Sin `before_id` devuelve los últimos `limit` mensajes ordenados por `id`
+     * ascendente y actualiza `last_read_at`. Con `before_id` entrega los
+     * mensajes con `id` menor, sin marcar lectura; ambos usan el mismo orden
+     * para que una `created_at` retroactiva no rompa la continuidad.
+     */
+    #[OA\Get(
+        path: '/api/conversations/{conversationId}/messages',
+        summary: 'Listar mensajes',
+        description: 'Devuelve mensajes visibles en orden ascendente por `id`. Sin `before_id` retorna los últimos `limit` (máximo 50, por defecto 50), actualiza last_read_at y emite MessageRead. Con `before_id` retorna hasta `limit` mensajes con id menor al indicado, sin modificar last_read_at; responde 404 si el mensaje de referencia no existe, no pertenece a la conversación o está oculto para el usuario.',
+        tags: ['Mensajes'],
+        parameters: [
+            new OA\Parameter(
+                name: 'conversationId',
+                in: 'path',
+                required: true,
+                description: 'ID de la conversación',
+                schema: new OA\Schema(type: 'integer', example: 3)
+            ),
+            new OA\Parameter(
+                name: 'before_id',
+                in: 'query',
+                required: false,
+                description: 'ID de mensaje de referencia. Devuelve sólo mensajes anteriores (id menor) y no actualiza last_read_at.',
+                schema: new OA\Schema(type: 'integer', minimum: 1, example: 120)
+            ),
+            new OA\Parameter(
+                name: 'limit',
+                in: 'query',
+                required: false,
+                description: 'Cantidad máxima de mensajes a devolver (1..50). Por defecto 50.',
+                schema: new OA\Schema(type: 'integer', minimum: 1, maximum: 50, default: 50, example: 50)
+            ),
+        ],
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Mensajes de la conversación en orden ascendente',
+                content: new OA\JsonContent(
+                    type: 'array',
+                    items: new OA\Items(ref: '#/components/schemas/Message')
+                )
+            ),
+            new OA\Response(response: 401, description: 'No autenticado'),
+            new OA\Response(response: 403, description: 'El usuario no participa en la conversación'),
+            new OA\Response(response: 404, description: 'Conversación no encontrada, o before_id inexistente, de otra conversación u oculto para el usuario'),
+            new OA\Response(
+                response: 422,
+                description: 'before_id o limit inválidos; limit debe estar entre 1 y 50',
+                content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
+            ),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
+    public function messages(Request $request, $conversationId)
     {
+        $validator = Validator::make($request->query(), [
+            'before_id' => 'sometimes|integer|min:1',
+            'limit' => 'sometimes|integer|min:1|max:50',
+        ]);
+        if ($validator->fails()) return response()->json(['message' => 'Error de validación', 'errors' => $validator->errors()], 422);
+        $data = $validator->validated();
+        $limit = (int) ($data['limit'] ?? 50);
+
         $user = Auth::user();
         $conversation = Conversation::findOrFail($conversationId);
+        if (!$conversation->isMember($user->id)) return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
 
-        if (!$conversation->participants->contains($user->id)) {
-            return response()->json(['error' => 'No access to this conversation'], 403);
+        $visible = Message::where('conversation_id', $conversation->id)
+            ->whereDoesntHave('deletedByUsers', fn ($query) => $query->where('user_id', $user->id));
+
+        $beforeId = array_key_exists('before_id', $data) ? (int) $data['before_id'] : null;
+        if ($beforeId !== null) {
+            // El cursor debe ser un mensaje de esta conversación y visible para
+            // el usuario; de lo contrario no se puede reconstruir la página.
+            $cursorVisible = Message::whereKey($beforeId)
+                ->where('conversation_id', $conversation->id)
+                ->whereDoesntHave('deletedByUsers', fn ($query) => $query->where('user_id', $user->id))
+                ->exists();
+            if (!$cursorVisible) return response()->json(['message' => 'Mensaje de referencia no encontrado.'], 404);
+
+            // Paginación por cursor de ID: sin solapes ni omisiones y ascendente.
+            $messages = $visible
+                ->where('id', '<', $beforeId)
+                ->with(['user', 'attachment', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
+                ->orderByDesc('id')->limit($limit)->get()->reverse()->values();
+        } else {
+            $this->persistRead($conversation, $user->id);
+            // Orden por ID, igual que el cursor `before_id`, para que una
+            // `created_at` retroactiva no rompa la continuidad del historial.
+            $messages = $visible
+                ->with(['user', 'attachment', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
+                ->orderByDesc('id')->limit($limit)->get()->reverse()->values();
         }
 
-        // Marcar mensajes como leídos
-        $conversation->participants()->updateExistingPivot($user->id, [
-            'last_read_at' => now()
-        ]);
-
-        event(new MessageRead($conversationId, $user->id));
-
-        $messages = Message::where('conversation_id', $conversationId)
-            ->with('user')
-            ->whereDoesntHave('deletedByUsers', function ($query) use ($user) {
-                $query->where('user_id', $user->id);
-            })
-            // ->whereDoesntHave('deletedByUsers') //si se quiere dejar de ver los mensajes eliminados por el usuario
-            ->orderBy('created_at', 'asc')
-            //limitar a los ultimos 50 mensajes
-            //->take(50)
-            ->get();
-        //take last 50 messages
-        $messages = $messages->slice(-50)->values();
-        return response()->json($messages);
+        // Agregación en una consulta por página, nunca por mensaje.
+        $reactionSummaries = MessageReactions::summariesFor($messages->pluck('id')->all(), (int) $user->id);
+        return response()->json($messages->map(fn (Message $message) => $this->messageData(
+            $message,
+            $user->id,
+            $reactionSummaries[$message->id] ?? []
+        ))->filter()->values());
     }
 
+    /**
+     * Envía un mensaje a la conversación y dispara los eventos de broadcasting.
+     */
+    #[OA\Post(
+        path: '/api/conversations/{conversationId}/messages',
+        summary: 'Enviar mensaje',
+        description: 'Crea texto JSON o un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, menciones {id,name} y unread_count calculado en servidor.',
+        tags: ['Mensajes'],
+        parameters: [
+            new OA\Parameter(
+                name: 'conversationId',
+                in: 'path',
+                required: true,
+                description: 'ID de la conversación',
+                schema: new OA\Schema(type: 'integer', example: 3)
+            ),
+        ],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: [
+                new OA\MediaType(mediaType: 'application/json', schema: new OA\Schema(type: 'object', required: ['content'], properties: [
+                    new OA\Property(property: 'content', type: 'string', maxLength: 1000, example: 'Hola, ¿cómo estás?'),
+                    new OA\Property(property: 'type', type: 'string', enum: ['text', 'image', 'video', 'file', 'audio'], description: 'Sólo sin adjunto. `audio` sin archivo responde 422; con adjunto el tipo se deriva del MIME y este campo se ignora.'),
+                    new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
+                    new OA\Property(property: 'mentions', type: 'array', maxItems: 100, description: 'Opcional. IDs de miembros actuales del grupo a mencionar; se deduplican, no pueden incluir al autor y sólo se aceptan en grupos (en directas responde 422).', items: new OA\Items(type: 'integer')),
+                ])),
+                new OA\MediaType(mediaType: 'multipart/form-data', schema: new OA\Schema(type: 'object', required: ['attachment'], properties: [
+                    new OA\Property(property: 'attachment', type: 'string', format: 'binary'),
+                    new OA\Property(property: 'caption', type: 'string', maxLength: 1000, nullable: true, description: 'Texto opcional del mensaje.'),
+                    new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
+                    new OA\Property(property: 'mentions', type: 'array', maxItems: 100, description: 'Opcional. IDs de miembros actuales del grupo a mencionar; se deduplican, no pueden incluir al autor y sólo se aceptan en grupos (en directas responde 422).', items: new OA\Items(type: 'integer')),
+                ])),
+            ]
+        ),
+        responses: [
+            new OA\Response(
+                response: 201,
+                description: 'Mensaje creado',
+                content: new OA\JsonContent(ref: '#/components/schemas/Message')
+            ),
+            new OA\Response(response: 401, description: 'No autenticado'),
+            new OA\Response(response: 403, description: 'El usuario no participa en la conversación'),
+            new OA\Response(
+                response: 422,
+                description: 'Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100 o menciones en conversación directa',
+                content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
+            ),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
     public function sendMessage(Request $request, $conversationId)
     {
+        $hasAttachment = $request->hasFile('attachment');
         $validator = Validator::make($request->all(), [
-            'content' => 'required|string|max:1000',
-            'type' => 'sometimes|in:text,image,video,file',
+            'content' => $hasAttachment ? 'prohibited' : 'nullable|string|max:1000',
+            'caption' => $hasAttachment ? 'sometimes|nullable|string|max:1000' : 'prohibited',
+            'type' => 'sometimes|in:text,image,video,file,audio',
+            'file_path' => 'prohibited',
+            'reply_to_message_id' => 'sometimes|nullable|integer|exists:messages,id',
+            'mentions' => 'sometimes|array|max:100',
+            'mentions.*' => 'integer',
+            'attachment' => 'sometimes|file|max:25600',
         ]);
-
-        if ($validator->fails()) {
-            return response()->json(['errors' => $validator->errors()], 422);
+        if ($validator->fails()) return response()->json(['message' => 'Error de validación', 'errors' => $validator->errors()], 422);
+        $data = $validator->validated();
+        // El adjunto usa caption opcional; los mensajes JSON mantienen content.
+        $text = trim((string) ($hasAttachment ? ($data['caption'] ?? '') : ($data['content'] ?? '')));
+        if (!$hasAttachment && $text === '') {
+            return response()->json(['message' => 'Error de validación', 'errors' => ['content' => ['El mensaje no puede estar vacío.']]], 422);
+        }
+        // Un audio sin archivo no tiene contenido que reproducir; con adjunto el
+        // tipo se deriva del MIME detectado y el valor enviado se ignora.
+        if (!$hasAttachment && ($data['type'] ?? null) === 'audio') {
+            return response()->json(['message' => 'Error de validación', 'errors' => ['type' => ['Un mensaje de audio requiere un adjunto de audio.']]], 422);
+        }
+        if (count($request->allFiles()) > 1 || (count($request->allFiles()) === 1 && !$request->hasFile('attachment'))) {
+            return response()->json(['message' => 'Sólo se permite un adjunto por mensaje.', 'errors' => ['attachment' => ['Adjunto no válido.']]], 422);
         }
 
         $user = Auth::user();
         $conversation = Conversation::findOrFail($conversationId);
+        if (!$conversation->isMember($user->id)) return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
+        if ($conversation->is_group && $conversation->archived_at) return response()->json(['message' => 'El grupo está archivado en modo lectura.'], 403);
 
-        if (!$conversation->participants->contains($user->id)) {
-            return response()->json(['error' => 'No access to this conversation'], 403);
+        // Menciones: sólo grupos, a miembros actuales distintos del autor y sin
+        // duplicados. Se revalidan dentro de la transacción antes de insertar.
+        $mentionIds = array_values(array_unique(array_map('intval', $data['mentions'] ?? [])));
+        if ($mentionError = $this->validateMentions($conversation, (int) $user->id, $mentionIds)) {
+            return $mentionError;
         }
 
-        $message = Message::create([
-            'conversation_id' => $conversationId,
-            'user_id' => $user->id,
-            'content' => $request->content,
-            'type' => $request->type ?? 'text',
-            'file_path' => $request->file_path
-        ]);
+        $reply = null;
+        if (!empty($data['reply_to_message_id'])) {
+            $reply = Message::whereKey($data['reply_to_message_id'])->where('conversation_id', $conversation->id)
+                ->whereDoesntHave('deletedByUsers', fn ($query) => $query->where('user_id', $user->id))->first();
+            if (!$reply) return response()->json(['message' => 'El mensaje citado no está disponible en esta conversación.', 'errors' => ['reply_to_message_id' => ['Referencia no válida.']]], 422);
+        }
 
+        $file = $request->file('attachment');
+        $attachment = $file ? $this->validatedAttachment($file) : null;
+        if ($file && $attachment instanceof \Illuminate\Http\JsonResponse) return $attachment;
+        $key = null;
+        try {
+            $result = DB::transaction(function () use ($data, $text, $file, $attachment, $conversation, $user, $mentionIds, &$key) {
+                // La conversación se bloquea para que la validación de
+                // membresía y la inserción ocurran sobre el mismo estado.
+                $lockedConversation = Conversation::whereKey($conversation->id)->lockForUpdate()->first();
+                if (!$lockedConversation) {
+                    return ['response' => response()->json(['message' => 'Conversación no encontrada.'], 404)];
+                }
+                // Evita un 500 por FK si el autor fue borrado mientras enviaba.
+                if (!User::whereKey($user->id)->lockForUpdate()->first()) {
+                    return ['response' => response()->json(['message' => 'No tienes acceso a esta conversación.'], 403)];
+                }
+                if (!$lockedConversation->isMember((int) $user->id)) {
+                    return ['response' => response()->json(['message' => 'No tienes acceso a esta conversación.'], 403)];
+                }
+                if ($lockedConversation->is_group && $lockedConversation->archived_at) {
+                    return ['response' => response()->json(['message' => 'El grupo está archivado en modo lectura.'], 403)];
+                }
+                // Revalidación transaccional: un miembro pudo salir o ser
+                // borrado entre la validación inicial y la inserción.
+                if ($mentionError = $this->validateMentions($lockedConversation, (int) $user->id, $mentionIds, true)) {
+                    return ['response' => $mentionError];
+                }
+
+                $messageType = $file
+                    ? (str_starts_with($attachment['mime'], 'image/') ? 'image'
+                        : (str_starts_with($attachment['mime'], 'video/') ? 'video'
+                            : (str_starts_with($attachment['mime'], 'audio/') ? 'audio' : 'file')))
+                    : ($data['type'] ?? 'text');
+                $message = Message::create([
+                    'conversation_id' => $lockedConversation->id, 'user_id' => $user->id,
+                    'content' => $text, 'type' => $messageType,
+                    'reply_to_message_id' => $data['reply_to_message_id'] ?? null,
+                ]);
+                if ($file) {
+                    $key = 'message-attachments/'.Str::uuid().'.'.$attachment['extension'];
+                    if (!Storage::disk('local')->putFileAs('message-attachments', $file, basename($key))) throw new \RuntimeException('No se pudo guardar el archivo.');
+                    $message->attachment()->create([
+                        'original_name' => $attachment['name'], 'mime_type' => $attachment['mime'],
+                        'size_bytes' => $attachment['size'], 'storage_key' => $key,
+                    ]);
+                }
+                // Las menciones se guardan en la misma transacción que el mensaje.
+                foreach ($mentionIds as $mentionedId) {
+                    $message->mentions()->create(['user_id' => $mentionedId]);
+                }
+                // Un mensaje nuevo (texto o adjunto) restaura la conversación en
+                // la lista de todos los participantes que la habían eliminado;
+                // no se alteran last_read_at ni contadores.
+                DB::table('conversation_participants')
+                    ->where('conversation_id', $lockedConversation->id)
+                    ->whereNotNull('deleted_at')
+                    ->update(['deleted_at' => null]);
+                return ['message' => $message];
+            });
+        } catch (\Throwable $exception) {
+            if ($key) Storage::disk('local')->delete($key);
+            return response()->json(['message' => 'No se pudo guardar el mensaje.'], 500);
+        }
+
+        if (isset($result['response'])) return $result['response'];
+        $message = $result['message'];
+        $message->load(['user', 'attachment', 'replyTo.user', 'replyTo.deletedByUsers', 'mentions.user']);
         event(new MessageSent($message));
-
-        // Eventos de notificación para cada usuario (excepto el remitente)
-        foreach ($conversation->participants as $participant) {
-            if ($participant->id !== auth()->id()) {
-                broadcast(new NewMessageNotification($message, $participant->id));
-            }
+        foreach ($conversation->participants()->where('users.id', '!=', $user->id)->get() as $participant) {
+            broadcast(new NewMessageNotification($message, $participant->id));
         }
-
-        // Verificar que el evento se disparó
-        Log::info('Evento MessageSent disparado para mensaje: ' . $message->id);
-
-        return response()->json($message->load('user'), 201);
+        return response()->json($this->messageData($message, $user->id, []), 201);
     }
 
+    /**
+     * Crea una conversación directa o un grupo, reutilizando una existente si aplica.
+     */
+    #[OA\Post(
+        path: '/api/conversations',
+        summary: 'Crear conversación',
+        description: 'Crea un chat directo o un grupo. Si la conversación directa o el grupo ya existen, devuelve la existente.',
+        tags: ['Conversaciones'],
+        requestBody: new OA\RequestBody(
+            required: true,
+            content: new OA\JsonContent(
+                required: ['user_ids'],
+                properties: [
+                    new OA\Property(
+                        property: 'user_ids',
+                        type: 'array',
+                        items: new OA\Items(type: 'integer'),
+                        example: [2]
+                    ),
+                    new OA\Property(property: 'name', type: 'string', maxLength: 255, nullable: true, example: 'Equipo de soporte'),
+                    new OA\Property(property: 'is_group', type: 'boolean', example: false),
+                ]
+            )
+        ),
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Conversación existente reutilizada',
+                content: new OA\JsonContent(ref: '#/components/schemas/Conversation')
+            ),
+            new OA\Response(
+                response: 201,
+                description: 'Conversación creada',
+                content: new OA\JsonContent(ref: '#/components/schemas/Conversation')
+            ),
+            new OA\Response(response: 401, description: 'No autenticado'),
+            new OA\Response(
+                response: 422,
+                description: 'Datos inválidos',
+                content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
+            ),
+            new OA\Response(response: 500, description: 'No se pudo crear la conversación'),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
     public function createConversation(Request $request)
     {
-
         $validator = Validator::make($request->all(), [
-            'user_ids' => 'required|array',
-            'user_ids.*' => 'int|exists:users,id',
-            'name' => 'required_if:is_group,true|string|max:255|nullable',
-            'is_group' => 'boolean'
+            'user_ids' => 'required|array|min:1', 'user_ids.*' => 'required|integer|exists:users,id',
+            // `nullable` evita que ConvertEmptyStringsToNull convierta "" en null y rompa la regla string
+            // en conversaciones directas, donde el nombre no es obligatorio.
+            'name' => 'nullable|required_if:is_group,true|string|max:255', 'is_group' => 'sometimes|boolean',
         ]);
-
-        if ($validator->fails()) {
-            return response()->json(['errors' => $validator->errors()], 422);
-        }
-
+        if ($validator->fails()) return response()->json(['message' => 'Error de validación', 'errors' => $validator->errors()], 422);
         $user = Auth::user();
-        $userIds = $request->user_ids;
-
-        // Para chat individual, verificar si ya existe una conversación
-        if (!$request->is_group && count($userIds) === 1) {
-            $existingConversation = $user->conversations()
-                ->where('is_group', false)
-                ->whereHas('participants', function ($query) use ($userIds) {
-                    $query->whereIn('user_id', $userIds);
-                }, '=', count($userIds))
-                ->first();
-
-            if ($existingConversation) {
-                return response()->json($existingConversation->load('participants'));
-            }
+        $isGroup = (bool) $request->boolean('is_group');
+        $memberIds = array_values(array_unique(array_map('intval', $request->input('user_ids'))));
+        if ($isGroup) {
+            $memberIds = array_values(array_diff($memberIds, [$user->id]));
+            if (!$memberIds) return response()->json(['message' => 'El grupo requiere al menos otra persona.', 'errors' => ['user_ids' => ['Selecciona al menos otra persona.']]], 422);
+            if (count($memberIds) + 1 > 100) return response()->json(['message' => 'El grupo admite como máximo 100 participantes.', 'errors' => ['user_ids' => ['Se supera el límite de participantes.']]], 422);
+            $conversation = DB::transaction(function () use ($request, $user, $memberIds) {
+                $conversation = Conversation::create(['name' => $request->input('name'), 'is_group' => true, 'created_by' => $user->id]);
+                $conversation->participants()->attach($user->id, ['role' => 'creator']);
+                foreach ($memberIds as $id) $conversation->participants()->attach($id, ['role' => 'member']);
+                return $conversation;
+            });
+        } else {
+            $memberIds = array_values(array_unique([...$memberIds, $user->id]));
+            if (count($memberIds) !== 2) return response()->json(['message' => 'La conversación directa requiere exactamente otra persona.', 'errors' => ['user_ids' => ['Participantes no válidos.']]], 422);
+            $otherId = (int) current(array_filter($memberIds, fn ($id) => $id !== $user->id));
+            $existingId = DB::table('conversation_participants as cp')
+                ->join('conversations as c', 'c.id', '=', 'cp.conversation_id')
+                ->where('c.is_group', false)->whereIn('cp.user_id', [$user->id, $otherId])
+                ->groupBy('cp.conversation_id')->havingRaw('COUNT(DISTINCT cp.user_id) = 2')->havingRaw('COUNT(*) = 2')
+                ->value('cp.conversation_id');
+            $existing = $existingId ? Conversation::find($existingId) : null;
+            if ($existing) return response()->json($this->conversationData($existing), 200);
+            $conversation = DB::transaction(function () use ($user, $memberIds) {
+                $conversation = Conversation::create(['is_group' => false, 'created_by' => $user->id]);
+                $conversation->participants()->attach($memberIds);
+                return $conversation;
+            });
         }
+        return response()->json($this->conversationData($conversation), 201);
+    }
 
-        DB::beginTransaction();
+    /**
+     * Elimina la conversación sólo de la lista del usuario autenticado.
+     */
+    #[OA\Delete(
+        path: '/api/conversations/{conversationId}',
+        summary: 'Eliminar conversación de mi lista',
+        description: 'Marca la conversación como eliminada sólo para el usuario autenticado (deleted_at en su fila de conversation_participants). No borra mensajes ni afecta a otros participantes, y es idempotente (204). Permitido también en grupos archivados. Un mensaje nuevo restaura el chat para todos los que lo habían eliminado.',
+        tags: ['Conversaciones'],
+        parameters: [
+            new OA\Parameter(
+                name: 'conversationId',
+                in: 'path',
+                required: true,
+                description: 'ID de la conversación',
+                schema: new OA\Schema(type: 'integer', example: 3)
+            ),
+        ],
+        responses: [
+            new OA\Response(response: 204, description: 'Conversación eliminada de la lista del usuario; idempotente y sin contenido'),
+            new OA\Response(response: 401, description: 'No autenticado'),
+            new OA\Response(response: 403, description: 'El usuario no participa en la conversación'),
+            new OA\Response(response: 404, description: 'Conversación no encontrada'),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
+    public function deleteConversation(int $conversationId)
+    {
+        $user = Auth::user();
+        $conversation = Conversation::findOrFail($conversationId);
+        if (!$conversation->isMember($user->id)) return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
 
-        try {
-            //verificar si es grupo y tiene nombre, revisar si tiene miembros y solo actualizar los miembros
-            if ($request->is_group && $request->name) {
-                //verificar el grupo con el mismo nombre, revisar si tiene miembros y solo actualizar los miembros
-                $existingGroup = Conversation::where('name', $request->name)
-                    ->where('is_group', true)
-                    ->first();
-                if ($existingGroup) {
-                    //agregar miembros si no están ya en el grupo
-                    $existingMembers = $existingGroup->participants->pluck('id')->toArray();
-                    $newMembers = array_diff($userIds, $existingMembers);
-                    if (!empty($newMembers)) {
-                        $existingGroup->participants()->attach($newMembers);
-                    }
-                    DB::commit();
-                    return response()->json($existingGroup->load('participants'));
-                }
-                //crear nuevo grupo
-                $conversation = Conversation::create([
-                    'name' => $request->name,
-                    'is_group' => true,
-                    'created_by' => $user->id
-                ]);
-            } elseif ($request->is_group && !$request->name) {
-                return response()->json(['error' => 'Group conversations require a name'], 422);
-            } elseif (!$request->is_group && count($userIds) === 2) {
-                $this->findExistingConversation($userIds);
+        // Sólo se toca la fila del usuario autenticado y se conserva la marca
+        // original si ya estaba eliminada, para que repetir la acción sea seguro.
+        DB::table('conversation_participants')
+            ->where('conversation_id', $conversation->id)
+            ->where('user_id', $user->id)
+            ->whereNull('deleted_at')
+            ->update(['deleted_at' => now()]);
 
-                $conversation = Conversation::create([
-                    'is_group' => false,
-                    'created_by' => $user->id
-                ]);
-                $conversation->participants()->attach($userIds);
-            } else {
-                return response()->json(['error' => 'Invalid conversation parameters'], 422);
-            }
+        return response()->noContent();
+    }
 
-            DB::commit();
-
-            return response()->json($conversation->load('participants'), 201);
-        } catch (\Exception $e) {
-            DB::rollBack();
-            return response()->json(['error' => 'Failed to create conversation'], 500);
-        }
+    private function conversationData(Conversation $conversation): array
+    {
+        $conversation->load([
+            'participants',
+            'latestMessage.user',
+            'latestMessage.attachment',
+            'latestMessage.deletedByUsers',
+            'latestMessage.replyTo.user',
+            'latestMessage.replyTo.deletedByUsers',
+            'latestMessage.mentions.user',
+            'pinnedMessage.message.user',
+            'pinnedMessage.message.attachment',
+            'pinnedMessage.message.deletedByUsers',
+            'pinnedMessage.message.replyTo.user',
+            'pinnedMessage.message.replyTo.deletedByUsers',
+            'pinnedMessage.message.mentions.user',
+        ]);
+        $viewerId = (int) Auth::id();
+        $latestSummaries = MessageReactions::summariesFor(array_values(array_filter([
+            $conversation->latestMessage?->id,
+            $conversation->pinnedMessage?->message_id,
+        ])), $viewerId);
+        return [
+            'id' => $conversation->id, 'name' => $conversation->name, 'is_group' => $conversation->is_group,
+            'avatar_url' => AvatarUrls::forConversation($conversation), 'created_by' => $conversation->created_by,
+            'archived_at' => $conversation->archived_at,
+            'participants' => $conversation->participants->map(fn (User $u) => [
+                'id' => $u->id, 'name' => $u->name, 'avatar_url' => AvatarUrls::forUser($u),
+                'is_online' => $u->isOnline(), 'role' => $u->pivot->role,
+            ])->values(),
+            'latest_message' => $conversation->latestMessage
+                ? $this->messageData($conversation->latestMessage, $viewerId, $latestSummaries[$conversation->latestMessage->id] ?? [])
+                : null,
+            'pinned_message' => $conversation->pinnedMessage?->message
+                ? $this->messageData($conversation->pinnedMessage->message, $viewerId, $latestSummaries[$conversation->pinnedMessage->message->id] ?? [])
+                : null,
+        ];
     }
     public function findExistingConversation(array $userIds)
     {
@@ -218,68 +578,225 @@ class ChatController extends Controller
 
         return $exactConversation ? $exactConversation->conversation_id : null;
     }
+    /**
+     * Busca usuarios por nombre o correo, excluyendo al autenticado.
+     */
+    #[OA\Get(
+        path: '/api/users/search',
+        summary: 'Buscar usuarios',
+        description: 'Busca hasta 10 usuarios por nombre o correo, excluye al autenticado y sólo devuelve id, nombre, avatar y presencia; avatar_url es null sin conversación/grupo compartido y apunta al GET autenticado si existe relación vigente. No incluye email ni teléfono.',
+        tags: ['Usuarios'],
+        parameters: [
+            new OA\Parameter(
+                name: 'query',
+                in: 'query',
+                required: true,
+                description: 'Texto a buscar en nombre o correo',
+                schema: new OA\Schema(type: 'string', maxLength: 255, example: 'ana')
+            ),
+        ],
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Usuarios encontrados',
+                content: new OA\JsonContent(
+                    type: 'array',
+                    items: new OA\Items(ref: '#/components/schemas/UserSearchResult')
+                )
+            ),
+            new OA\Response(response: 401, description: 'No autenticado'),
+            new OA\Response(
+                response: 422,
+                description: 'Falta el parámetro query',
+                content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
+            ),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
     public function searchUsers(Request $request)
     {
-        //buscara de manera general en nombre y correo
-        $validator = Validator::make($request->all(), [
-            'query' => 'required|string|max:255'
-        ]);
-
-        if ($validator->fails()) {
-            return response()->json(['errors' => $validator->errors()], 422);
-        }
+        $validator = Validator::make($request->all(), ['query' => 'required|string|max:255']);
+        if ($validator->fails()) return response()->json(['message' => 'Error de validación', 'errors' => $validator->errors()], 422);
         $authUser = Auth::user();
-
-        $query = $request->input('query');
-        $users = User::where(function ($q) use ($query) {
-            $q->where('name', 'like', '%' . $query . '%')
-                ->orWhere('email', 'like', '%' . $query . '%');
-        })
-            ->where('id', '!=', $authUser->id) // excluir al autenticado
-            ->with([
-                'conversations' => function ($q) use ($authUser) {
-                    $q->where('is_group', false)
-                        ->whereHas('participants', function ($q) use ($authUser) {
-                            $q->where('user_id', $authUser->id);
-                        })
-                        ->with(['participants', 'latestMessage']);
-                }
-            ])
-            ->orderBy('name', 'asc')
-            ->limit(10)
-            ->get();
-        $this->formatUsers($users);
-
-        return response()->json($users);
+        $term = '%'.mb_strtolower($request->input('query')).'%';
+        $users = User::query()->where(function ($q) use ($term) {
+            $q->whereRaw('LOWER(name) LIKE ?', [$term])->orWhereRaw('LOWER(email) LIKE ?', [$term]);
+        })->where('id', '!=', $authUser->id)->orderBy('name')->limit(10)->get(['id', 'name', 'avatar']);
+        return response()->json($users->map(fn (User $user) => [
+            'id' => $user->id,
+            'name' => $user->name,
+            'avatar_url' => $this->sharesConversationWith($user, (int) $authUser->id) ? AvatarUrls::forUser($user) : null,
+            'is_online' => $user->isOnline(),
+        ]));
     }
-    public function formatUsers(&$users)
+
+    private function sharesConversationWith(User $target, int $viewerId): bool
     {
-        //formatear usuarios para mostrar en la busqueda
-        //agregar is_online y avatar_url
-        //agregar is_group false
-        //agregar unread_count
-        foreach ($users as $user) {
-            $user->is_online = $user->isOnline();
-            //agregar avatar
-            $user->avatar = $user->getAvatarUrlAttribute();
-            $user->is_group = false;
-            $user->unread_count = $user->conversations?->sum('unread_count') ?? 0;
-            //unset($user->email);
-            unset($user->phone);
-        }
+        return Conversation::query()
+            ->whereHas('participants', fn ($query) => $query->whereKey($target->id))
+            ->whereHas('participants', fn ($query) => $query->whereKey($viewerId))
+            ->exists();
     }
 
+    /**
+     * Oculta un mensaje solo para el usuario autenticado (borrado lógico).
+     */
+    #[OA\Delete(
+        path: '/api/messages/{messageId}',
+        summary: 'Eliminar mensaje',
+        description: 'Marca el mensaje como eliminado para el usuario autenticado. No borra el mensaje de otros participantes.',
+        tags: ['Mensajes'],
+        parameters: [
+            new OA\Parameter(
+                name: 'messageId',
+                in: 'path',
+                required: true,
+                description: 'ID del mensaje',
+                schema: new OA\Schema(type: 'integer', example: 10)
+            ),
+        ],
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Mensaje eliminado para el usuario',
+                content: new OA\JsonContent(ref: '#/components/schemas/MessageResponse')
+            ),
+            new OA\Response(response: 401, description: 'No autenticado'),
+            new OA\Response(response: 403, description: 'El mensaje pertenece a otro usuario'),
+            new OA\Response(response: 404, description: 'Mensaje no encontrado'),
+        ],
+        security: [['sessionCookie' => []], ['bearerAuth' => []]]
+    )]
     public function deleteMessage($messageId)
     {
         $user = Auth::user();
-        $message = Message::findOrFail($messageId);
+        $message = Message::with('conversation')->findOrFail($messageId);
+        if (!$message->conversation->isMember($user->id)) return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
+        if ((int) $message->user_id !== (int) $user->id) return response()->json(['message' => 'Sólo puedes ocultar tus propios mensajes.'], 403);
+        $message->deletedByUsers()->syncWithoutDetaching([$user->id]);
+        return response()->json(['message' => 'Mensaje ocultado para este usuario.']);
+    }
 
-        if ($message->user_id !== $user->id) {
-            return response()->json(['error' => 'Cannot delete other users messages'], 403);
+    #[OA\Post(path: '/api/conversations/{conversationId}/read', summary: 'Confirmar lectura', description: 'Actualiza last_read_at y emite message.read en el canal privado user.{user_id} únicamente del usuario que leyó; evento: {conversation_id, user_id, unread_count} calculado en servidor.', tags: ['Mensajes'], parameters: [new OA\Parameter(name: 'conversationId', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))], responses: [new OA\Response(response: 200, description: 'Lectura confirmada; el mismo payload se emite como message.read en el canal privado del usuario.', content: new OA\JsonContent(ref: '#/components/schemas/MessageReadEvent')), new OA\Response(response: 401, description: 'No autenticado'), new OA\Response(response: 403, description: 'No miembro')], security: [['sessionCookie' => []], ['bearerAuth' => []]])]
+    public function markRead(int $conversationId)
+    {
+        $user = Auth::user();
+        $conversation = Conversation::findOrFail($conversationId);
+        if (!$conversation->isMember($user->id)) return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
+        return response()->json($this->persistRead($conversation, $user->id));
+    }
+
+    #[OA\Get(path: '/api/messages/{messageId}/attachment', summary: 'Descargar adjunto privado', tags: ['Mensajes'], parameters: [new OA\Parameter(name: 'messageId', in: 'path', required: true, schema: new OA\Schema(type: 'integer'))], responses: [new OA\Response(response: 200, description: 'Archivo privado'), new OA\Response(response: 401, description: 'No autenticado'), new OA\Response(response: 403, description: 'No miembro'), new OA\Response(response: 404, description: 'Adjunto no encontrado')], security: [['sessionCookie' => []], ['bearerAuth' => []]])]
+    public function downloadAttachment(int $messageId)
+    {
+        $user = Auth::user();
+        $message = Message::with(['attachment', 'conversation'])->findOrFail($messageId);
+        if (!$message->conversation->isMember($user->id)) return response()->json(['message' => 'No tienes acceso a este archivo.'], 403);
+        if ($message->isDeletedBy($user->id) || !$message->attachment) return response()->json(['message' => 'Archivo no encontrado.'], 404);
+        $disk = Storage::disk('local');
+        if (!$disk->exists($message->attachment->storage_key)) return response()->json(['message' => 'Archivo no encontrado.'], 404);
+        return $disk->download($message->attachment->storage_key, $message->attachment->original_name, [
+            'Content-Type' => $message->attachment->mime_type,
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    private function persistRead(Conversation $conversation, int $userId): array
+    {
+        $conversation->participants()->updateExistingPivot($userId, ['last_read_at' => now()]);
+        $count = $conversation->unreadMessagesCount($userId);
+        event(new MessageRead($conversation->id, $userId, $count));
+        return ['conversation_id' => $conversation->id, 'user_id' => $userId, 'unread_count' => $count];
+    }
+
+    /**
+     * Valida que las menciones sean de miembros actuales del grupo.
+     *
+     * Con `$lock`, bloquea usuarios y filas de membresía para que la validación
+     * y la inserción del mensaje sean atómicas frente a salidas o borrados.
+     */
+    private function validateMentions(Conversation $conversation, int $authorId, array $mentionIds, bool $lock = false): ?\Illuminate\Http\JsonResponse
+    {
+        if ($mentionIds === []) {
+            return null;
+        }
+        if (!$conversation->is_group) {
+            return response()->json(['message' => 'Error de validación', 'errors' => ['mentions' => ['Las menciones sólo están disponibles en conversaciones de grupo.']]], 422);
+        }
+        if (in_array($authorId, $mentionIds, true)) {
+            return response()->json(['message' => 'Error de validación', 'errors' => ['mentions' => ['No puedes mencionarte a ti mismo.']]], 422);
         }
 
-        $message->deletedByUsers()->attach($user->id);
+        $usersQuery = User::whereIn('id', $mentionIds);
+        $membersQuery = DB::table('conversation_participants')
+            ->where('conversation_id', $conversation->id)
+            ->whereIn('user_id', $mentionIds);
+        if ($lock) {
+            $usersQuery->lockForUpdate();
+            $membersQuery->lockForUpdate();
+        }
 
-        return response()->json(['message' => 'Message deleted successfully']);
+        if (count($usersQuery->pluck('id')->all()) !== count($mentionIds)) {
+            return response()->json(['message' => 'Error de validación', 'errors' => ['mentions' => ['Alguna mención no corresponde a un usuario válido.']]], 422);
+        }
+        if (count($membersQuery->pluck('user_id')->all()) !== count($mentionIds)) {
+            return response()->json(['message' => 'Error de validación', 'errors' => ['mentions' => ['Sólo puedes mencionar a miembros actuales del grupo.']]], 422);
+        }
+
+        return null;
+    }
+
+    private function messageData(Message $message, int $viewerId, ?array $reactions = null): ?array
+    {
+        // Delegado a App\Support\MessagePresenter: una sola forma para todos
+        // los listados y para el mensaje fijado.
+        return MessagePresenter::data($message, $viewerId, $reactions);
+    }
+
+    private function validatedAttachment(\Illuminate\Http\UploadedFile $file): array|\Illuminate\Http\JsonResponse
+    {
+        $extension = strtolower($file->getClientOriginalExtension());
+        $detected = MediaMimeDetector::detect($file->getRealPath());
+        $mimeByExtension = [
+            'jpg' => ['image/jpeg', 'image/jpeg'], 'jpeg' => ['image/jpeg', 'image/jpeg'],
+            'png' => ['image/png', 'image/png'], 'webp' => ['image/webp', 'image/webp'],
+            'mp4' => ['video/mp4', 'video/mp4'],
+            // WebM puede ser vídeo o nota de voz; se conserva el MIME detectado.
+            'webm' => [['audio/webm', 'video/webm'], null],
+            'mp3' => ['audio/mpeg', 'audio/mpeg'], 'ogg' => ['audio/ogg', 'audio/ogg'],
+            'wav' => [['audio/wav', 'audio/x-wav'], 'audio/wav'], 'pdf' => ['application/pdf', 'application/pdf'],
+            'txt' => ['text/plain', 'text/plain'], 'csv' => [['text/csv', 'text/plain'], 'text/csv'],
+            'docx' => ['application/zip', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+            'xlsx' => ['application/zip', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+            'pptx' => ['application/zip', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+        ];
+        if (!isset($mimeByExtension[$extension])) return $this->attachmentError();
+        $allowedDetected = (array) $mimeByExtension[$extension][0];
+        if (!in_array($detected, $allowedDetected, true)) return $this->attachmentError();
+        $mime = $mimeByExtension[$extension][1] ?? $detected;
+        if (in_array($extension, ['docx', 'xlsx', 'pptx'], true)) {
+            if (!class_exists(\ZipArchive::class)) return $this->attachmentError();
+            $zip = new \ZipArchive();
+            if ($zip->open($file->getRealPath()) !== true) return $this->attachmentError();
+            $names = [];
+            for ($i = 0; $i < $zip->numFiles; $i++) $names[] = $zip->getNameIndex($i);
+            $hasMacro = collect($names)->contains(fn ($name) => str_contains(strtolower($name), 'vbaproject.bin'));
+            $required = match ($extension) { 'docx' => 'word/document.xml', 'xlsx' => 'xl/workbook.xml', default => 'ppt/presentation.xml' };
+            $valid = in_array('[Content_Types].xml', $names, true) && in_array($required, $names, true) && !$hasMacro;
+            $zip->close();
+            if (!$valid) return $this->attachmentError();
+        }
+        if (in_array($extension, ['txt', 'csv'], true)) {
+            $contents = file_get_contents($file->getRealPath());
+            if ($contents === false || str_contains($contents, "\0") || !mb_check_encoding($contents, 'UTF-8')) return $this->attachmentError();
+        }
+        $name = preg_replace('/[\x00-\x1F\x7F]+/u', '_', str_replace(['/', '\\'], '_', basename($file->getClientOriginalName())));
+        return ['extension' => $extension, 'mime' => $mime, 'size' => $file->getSize(), 'name' => mb_substr(trim($name ?: 'archivo.'.$extension), 0, 255)];
+    }
+
+    private function attachmentError(): \Illuminate\Http\JsonResponse
+    {
+        return response()->json(['message' => 'Formato de adjunto no permitido o contenido inconsistente.', 'errors' => ['attachment' => ['Formato, extensión o contenido no permitido.']]], 422);
     }
 }

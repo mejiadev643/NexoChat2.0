@@ -10,13 +10,18 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Conversation extends Model
 {
-    protected $fillable = ['name', 'is_group', 'avatar', 'created_by'];
+    protected $fillable = ['name', 'is_group', 'avatar', 'created_by', 'archived_at'];
+
+    protected function casts(): array
+    {
+        return ['archived_at' => 'datetime'];
+    }
 
     public function participants(): BelongsToMany
     {
         return $this->belongsToMany(User::class, 'conversation_participants')
             ->withTimestamps()
-            ->withPivot('last_read_at');
+            ->withPivot('last_read_at', 'role');
     }
 
     public function messages(): HasMany
@@ -29,9 +34,32 @@ class Conversation extends Model
         return $this->hasOne(Message::class)->latestOfMany();
     }
 
+    /**
+     * Mensaje fijado de la conversación (uno como máximo).
+     */
+    public function pinnedMessage(): HasOne
+    {
+        return $this->hasOne(PinnedMessage::class);
+    }
+
     public function creator(): BelongsTo
     {
         return $this->belongsTo(User::class, 'created_by');
+    }
+
+    public function ownershipTransfers(): HasMany
+    {
+        return $this->hasMany(OwnershipTransfer::class);
+    }
+
+    public function isMember(int $userId): bool
+    {
+        return $this->participants()->where('users.id', $userId)->exists();
+    }
+
+    public function roleFor(int $userId): ?string
+    {
+        return $this->participants()->where('users.id', $userId)->first()?->pivot?->role;
     }
 
     public function unreadMessagesCount($userId): int

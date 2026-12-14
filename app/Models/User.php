@@ -9,6 +9,7 @@ use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens; // ← AÑADIR ESTA IMPORTACIÓN
 use Illuminate\Database\Eloquent\Relations\BelongsToMany; // ← AÑADIR ESTA IMPORTACIÓN
 use Illuminate\Database\Eloquent\Relations\HasMany; // ← AÑADIR ESTA IMPORTACIÓN
+use App\Support\AvatarUrls;
 
 class User extends Authenticatable
 {
@@ -37,6 +38,7 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'pending_email',
     ];
 
     /**
@@ -59,7 +61,7 @@ class User extends Authenticatable
     {
         return $this->belongsToMany(Conversation::class, 'conversation_participants')
             ->withTimestamps()
-            ->withPivot('last_read_at');
+            ->withPivot('last_read_at', 'role');
     }
 
     /**
@@ -71,16 +73,11 @@ class User extends Authenticatable
     }
 
     /**
-     * Obtener el avatar del usuario o un avatar por defecto
+     * URL autenticada para servir el avatar privado, o null si no hay imagen segura.
      */
-    public function getAvatarUrlAttribute(): string
+    public function getAvatarUrlAttribute(): ?string
     {
-        if ($this->avatar) {
-            return asset('storage/' . $this->avatar);
-        }
-
-        // Avatar por defecto usando Gravatar o iniciales
-        return 'https://ui-avatars.com/api/?name=' . urlencode($this->name) . '&color=7F9CF5&background=EBF4FF';
+        return AvatarUrls::forUser($this);
     }
 
     /**

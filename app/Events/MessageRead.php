@@ -2,11 +2,8 @@
 
 namespace App\Events;
 
-use App\Models\Conversation;
-use Illuminate\Broadcasting\Channel;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
-use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
@@ -15,22 +12,24 @@ class MessageRead implements ShouldBroadcastNow
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
-    public $conversationId;
-    public $userId;
+    public function __construct(
+        public int $conversationId,
+        public int $userId,
+        public int $unreadCount,
+    ) {}
 
-    public function __construct($conversationId, $userId)
+    public function broadcastOn(): PrivateChannel
     {
-        $this->conversationId = $conversationId;
-        $this->userId = $userId;
-    }
-
-    public function broadcastOn(): Channel
-    {
-        return new PrivateChannel('conversation.' . $this->conversationId);
+        return new PrivateChannel('user.'.$this->userId);
     }
 
     public function broadcastAs(): string
     {
         return 'message.read';
+    }
+
+    public function broadcastWith(): array
+    {
+        return ['conversation_id' => $this->conversationId, 'user_id' => $this->userId, 'unread_count' => $this->unreadCount];
     }
 }

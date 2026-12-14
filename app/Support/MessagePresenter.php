@@ -1,0 +1,87 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\Message;
+use App\Models\MessageMention;
+use App\Models\User;
+
+/**
+ * Serialización única de mensajes para REST y listados.
+ *
+ * Mantener una sola forma evita divergencias entre el historial, el último
+ * mensaje y el mensaje fijado: mismas reacciones, menciones, respuesta,
+ * adjunto y usuario saneado (sin email ni teléfono).
+ */
+final class MessagePresenter
+{
+    /**
+     * Serializa un mensaje visible para el usuario indicado.
+     *
+     * Devuelve null si el mensaje está oculto para el visor, igual que un
+     * mensaje citado oculto o de otra conversación se omite.
+     *
+     * @param  array<int, array{emoji: string, count: int, reacted_by_me: bool}>|null  $reactions
+     */
+    public static function data(Message $message, int $viewerId, ?array $reactions = null): ?array
+    {
+        if (self::hiddenFor($message, $viewerId)) {
+            return null;
+        }
+
+        $source = $message->replyTo;
+        if ($source && ((int) $source->conversation_id !== (int) $message->conversation_id || self::hiddenFor($source, $viewerId))) {
+            $source = null;
+        }
+
+        $user = $message->user;
+        if ($reactions === null) {
+            $reactions = MessageReactions::summariesFor([$message->id], $viewerId)[$message->id] ?? [];
+        }
+
+        // Menciones: sólo id y nombre; nunca email ni teléfono.
+        $mentions = $message->mentions;
+        if ($mentions->isNotEmpty() && ! $mentions->first()->relationLoaded('user')) {
+            $mentions->load('user');
+        }
+
+        return [
+            'id' => $message->id,
+            'conversation_id' => $message->conversation_id,
+            'user_id' => $message->user_id,
+            'content' => $message->content,
+            'type' => $message->type,
+            'is_read' => $message->is_read,
+            'reply_to_message_id' => $source?->id,
+            'reply_to' => $source ? [
+                'id' => $source->id, 'user_id' => $source->user_id,
+                'user' => $source->user ? ['id' => $source->user->id, 'name' => $source->user->name, 'avatar_url' => AvatarUrls::forUser($source->user)] : null,
+                'excerpt' => mb_substr($source->content, 0, 120),
+            ] : null,
+            'attachment' => $message->attachment ? [
+                'name' => $message->attachment->original_name, 'mime_type' => $message->attachment->mime_type,
+                'size_bytes' => $message->attachment->size_bytes,
+            ] : null,
+            'reactions' => $reactions,
+            'mentions' => $mentions->map(fn (MessageMention $mention) => [
+                'id' => $mention->user_id,
+                'name' => $mention->user?->name,
+            ])->values()->all(),
+            'user' => $user ? ['id' => $user->id, 'name' => $user->name, 'avatar_url' => AvatarUrls::forUser($user)] : null,
+            'created_at' => $message->created_at,
+            'updated_at' => $message->updated_at,
+        ];
+    }
+
+    /**
+     * Usa la relación precargada cuando existe para no consultar por mensaje.
+     */
+    public static function hiddenFor(Message $message, int $viewerId): bool
+    {
+        if ($message->relationLoaded('deletedByUsers')) {
+            return $message->deletedByUsers->contains(fn (User $user) => (int) $user->id === $viewerId);
+        }
+
+        return $message->isDeletedBy($viewerId);
+    }
+}

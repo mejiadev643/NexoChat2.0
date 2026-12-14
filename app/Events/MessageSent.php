@@ -3,7 +3,8 @@
 namespace App\Events;
 
 use App\Models\Message;
-use Illuminate\Broadcasting\Channel;
+use App\Models\MessageMention;
+use App\Support\AvatarUrls;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
@@ -14,40 +15,11 @@ class MessageSent implements ShouldBroadcastNow
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
-    public $message;
+    public function __construct(public Message $message) {}
 
-    public function __construct(Message $message)
+    public function broadcastOn(): PrivateChannel
     {
-        $this->message = $message->load('user', 'conversation');
-        $this->message->unread_count = $this->getUnreadCount($message->conversation_id, $message->user_id);
-
-        // ✅ LOG para verificar que el evento se dispara
-        \Log::info('🚀 Evento MessageSent disparado', [
-            'message_id' => $message->id,
-            'conversation_id' => $message->conversation_id,
-            'user_id' => $message->user_id,
-            'channel' => 'conversation.' . $message->conversation_id
-        ]);
-    }
-
-    public function broadcastOn(): Channel
-    {
-        return new PrivateChannel('conversation.' . $this->message->conversation_id);
-    }
-    protected function getUnreadCount($userId): int
-    {
-        return Message::where('conversation_id', $this->message->conversation_id)
-            ->where('user_id', '!=', $userId)
-            ->whereDoesntHave('deletedByUsers', function ($query) use ($userId) {
-                $query->where('user_id', $userId);
-            })
-            ->where('created_at', '>', function ($query) use ($userId) {
-                $query->select('last_read_at')
-                    ->from('conversation_participants')
-                    ->where('conversation_id', $this->message->conversation_id)
-                    ->where('user_id', $userId);
-            })
-            ->count();
+        return new PrivateChannel('conversation.'.$this->message->conversation_id);
     }
 
     public function broadcastAs(): string
@@ -57,9 +29,29 @@ class MessageSent implements ShouldBroadcastNow
 
     public function broadcastWith(): array
     {
+        $message = $this->message->loadMissing(['user', 'attachment', 'mentions.user']);
         return [
-            'message' => $this->message->toArray(),
-            'debug' => 'Evento recibido correctamente'
+            'message' => [
+                'id' => $message->id,
+                'conversation_id' => $message->conversation_id,
+                'user_id' => $message->user_id,
+                'content' => $message->content,
+                'type' => $message->type,
+                'reply_to_message_id' => $message->reply_to_message_id,
+                'attachment' => $message->attachment ? [
+                    'name' => $message->attachment->original_name,
+                    'mime_type' => $message->attachment->mime_type,
+                    'size_bytes' => $message->attachment->size_bytes,
+                ] : null,
+                // Mensaje recién creado: el modelo del cliente siempre incluye reactions.
+                'reactions' => [],
+                'mentions' => $message->mentions->map(fn (MessageMention $mention) => [
+                    'id' => $mention->user_id,
+                    'name' => $mention->user?->name,
+                ])->values()->all(),
+                'user' => $message->user ? ['id' => $message->user->id, 'name' => $message->user->name, 'avatar_url' => AvatarUrls::forUser($message->user)] : null,
+                'created_at' => $message->created_at,
+            ],
         ];
     }
 }

@@ -3,10 +3,10 @@
 namespace App\Events;
 
 use App\Models\Message;
-use Illuminate\Broadcasting\Channel;
+use App\Models\MessageMention;
+use App\Support\AvatarUrls;
 use Illuminate\Broadcasting\InteractsWithSockets;
 use Illuminate\Broadcasting\PrivateChannel;
-use Illuminate\Contracts\Broadcasting\ShouldBroadcast;
 use Illuminate\Contracts\Broadcasting\ShouldBroadcastNow;
 use Illuminate\Foundation\Events\Dispatchable;
 use Illuminate\Queue\SerializesModels;
@@ -15,19 +15,11 @@ class NewMessageNotification implements ShouldBroadcastNow
 {
     use Dispatchable, InteractsWithSockets, SerializesModels;
 
-    public $message;
-    public $recipientId;
+    public function __construct(public Message $message, public int $recipientId) {}
 
-    public function __construct(Message $message, $recipientId)
+    public function broadcastOn(): PrivateChannel
     {
-        $this->message = $message->load('user', 'conversation');
-        $this->recipientId = $recipientId;// ID del usuario que debe recibir la notificación
-    }
-
-    public function broadcastOn(): Channel
-    {
-        // Canal privado para el usuario específico
-        return new PrivateChannel('user.' . $this->recipientId);
+        return new PrivateChannel('user.'.$this->recipientId);
     }
 
     public function broadcastAs(): string
@@ -37,26 +29,30 @@ class NewMessageNotification implements ShouldBroadcastNow
 
     public function broadcastWith(): array
     {
-        return [
-            'message' => $this->message,
-            'conversation_id' => $this->message->conversation_id,
-            'unread_count' => $this->getUnreadCount($this->recipientId)
-        ];
-    }
+        $message = $this->message->loadMissing(['user', 'attachment', 'mentions.user']);
+        $count = Message::where('conversation_id', $message->conversation_id)
+            ->where('user_id', '!=', $this->recipientId)
+            ->whereDoesntHave('deletedByUsers', fn ($query) => $query->where('user_id', $this->recipientId))
+            ->where('created_at', '>', function ($query) use ($message) {
+                $query->select('last_read_at')->from('conversation_participants')
+                    ->where('conversation_id', $message->conversation_id)->where('user_id', $this->recipientId);
+            })->count();
 
-    protected function getUnreadCount($userId): int
-    {
-        return Message::where('conversation_id', $this->message->conversation_id)
-            ->where('user_id', '!=', $userId)
-            ->whereDoesntHave('deletedByUsers', function ($query) use ($userId) {
-                $query->where('user_id', $userId);
-            })
-            ->where('created_at', '>', function ($query) use ($userId) {
-                $query->select('last_read_at')
-                    ->from('conversation_participants')
-                    ->where('conversation_id', $this->message->conversation_id)
-                    ->where('user_id', $userId);
-            })
-            ->count();
+        return [
+            'message' => [
+                'id' => $message->id, 'conversation_id' => $message->conversation_id,
+                'user_id' => $message->user_id, 'content' => $message->content, 'type' => $message->type,
+                'reply_to_message_id' => $message->reply_to_message_id, 'created_at' => $message->created_at,
+                'user' => $message->user ? ['id' => $message->user->id, 'name' => $message->user->name, 'avatar_url' => AvatarUrls::forUser($message->user)] : null,
+                'attachment' => $message->attachment ? ['name' => $message->attachment->original_name, 'mime_type' => $message->attachment->mime_type, 'size_bytes' => $message->attachment->size_bytes] : null,
+                'reactions' => [],
+                'mentions' => $message->mentions->map(fn (MessageMention $mention) => [
+                    'id' => $mention->user_id,
+                    'name' => $mention->user?->name,
+                ])->values()->all(),
+            ],
+            'conversation_id' => $message->conversation_id,
+            'unread_count' => $count,
+        ];
     }
 }

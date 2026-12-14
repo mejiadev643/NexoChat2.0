@@ -1,44 +1,30 @@
 <?php
 
-use App\Models\Conversation;
 use App\Models\User;
 use Illuminate\Support\Facades\Broadcast;
 
-// Canal para el modelo User (opcional)
+// Canal privado del usuario autenticado.
 Broadcast::channel('App.Models.User.{id}', function ($user, $id) {
     return (int) $user->id === (int) $id;
 });
 
-// Canal de conversación privada - CORREGIDO
+// Canal de una conversación: solo participantes con acceso.
 Broadcast::channel('conversation.{conversationId}', function (User $user, $conversationId) {
-    \Log::info('Validando acceso a conversación', [
-        'user_id' => $user->id,
-        'conversation_id' => $conversationId
-    ]);
-
-    $exists = $user->conversations()->where('conversations.id', $conversationId)->exists();
-
-    \Log::info('Resultado validación', [
-        'user_id' => $user->id,
-        'conversation_id' => $conversationId,
-        'tiene_acceso' => $exists
-    ]);
-
-    return $exists;
+    return $user->conversations()->where('conversations.id', $conversationId)->exists();
 });
 
-// Canal privado del usuario - CORREGIDO
+// Canal privado de notificaciones del usuario.
 Broadcast::channel('user.{userId}', function (User $user, $userId) {
-    \Log::info('Validando acceso a canal usuario', [
-        'user_actual' => $user->id,
-        'user_solicitado' => $userId
-    ]);
+    return (int) $user->id === (int) $userId;
+});
 
-    $tieneAcceso = (int) $user->id === (int) $userId;
-
-    \Log::info('Resultado validación usuario', [
-        'tiene_acceso' => $tieneAcceso
-    ]);
-
-    return $tieneAcceso;
+// Canal de presencia: cualquier usuario autenticado puede unirse (presence-online).
+// Devuelve solo id y name; nunca email, teléfono ni otra PII.
+// La presencia real la mantiene este canal (here/joining/leaving); User::isOnline()
+// queda únicamente como respaldo REST para cuando el WebSocket aún no está listo.
+Broadcast::channel('online', function (User $user) {
+    return [
+        'id' => (int) $user->id,
+        'name' => $user->name,
+    ];
 });

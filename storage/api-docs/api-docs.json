@@ -1,0 +1,3076 @@
+{
+    "openapi": "3.0.0",
+    "info": {
+        "title": "NexoChat API",
+        "description": "API de chat interno. El navegador se autentica con cookie de sesión httpOnly y token CSRF (Sanctum SPA); los tokens Bearer quedan reservados para clientes no navegador.",
+        "version": "1.0.0"
+    },
+    "servers": [
+        {
+            "url": "http://localhost:8000",
+            "description": "Entorno local"
+        }
+    ],
+    "paths": {
+        "/api/register": {
+            "post": {
+                "tags": [
+                    "Autenticación"
+                ],
+                "summary": "Registrar usuario",
+                "description": "Crea el usuario, inicia sesión y establece la cookie httpOnly. No devuelve access_token.",
+                "operationId": "8a56853624e025573120a09a4c75d468",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "maxLength": 255,
+                                        "example": "Ana Pérez"
+                                    },
+                                    "email": {
+                                        "type": "string",
+                                        "format": "email",
+                                        "maxLength": 255,
+                                        "example": "ana@example.test"
+                                    },
+                                    "password": {
+                                        "type": "string",
+                                        "format": "password",
+                                        "minLength": 8,
+                                        "example": "password123"
+                                    },
+                                    "password_confirmation": {
+                                        "type": "string",
+                                        "format": "password",
+                                        "example": "password123"
+                                    },
+                                    "phone": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "maxLength": 20,
+                                        "example": "+57 300 000 0000"
+                                    }
+                                },
+                                "required": [
+                                    "name",
+                                    "email",
+                                    "password",
+                                    "password_confirmation"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "description": "Usuario creado y sesión iniciada",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "user": {
+                                            "$ref": "#/components/schemas/User"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Datos inválidos",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": []
+            }
+        },
+        "/api/login": {
+            "post": {
+                "tags": [
+                    "Autenticación"
+                ],
+                "summary": "Iniciar sesión",
+                "description": "Valida las credenciales y establece la cookie de sesión httpOnly. Requiere haber llamado antes a /sanctum/csrf-cookie.",
+                "operationId": "a3b306d14572d1f4bd6c064b3233e7b8",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "email": {
+                                        "type": "string",
+                                        "format": "email",
+                                        "example": "ana@example.test"
+                                    },
+                                    "password": {
+                                        "type": "string",
+                                        "format": "password",
+                                        "example": "password123"
+                                    }
+                                },
+                                "required": [
+                                    "email",
+                                    "password"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Sesión iniciada",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "user": {
+                                            "$ref": "#/components/schemas/User"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Credenciales inválidas",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "example": "Credenciales inválidas"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Datos inválidos",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": []
+            }
+        },
+        "/api/logout": {
+            "post": {
+                "tags": [
+                    "Autenticación"
+                ],
+                "summary": "Cerrar sesión",
+                "description": "Invalida la sesión actual y la cookie httpOnly. No devuelve contenido.",
+                "operationId": "fe8f3429cd6979b3b4517e186505f9f9",
+                "responses": {
+                    "204": {
+                        "description": "Sesión cerrada"
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/logout-all": {
+            "post": {
+                "tags": [
+                    "Autenticación"
+                ],
+                "summary": "Cerrar todas las sesiones",
+                "description": "Invalida la sesión actual y revoca todos los tokens Bearer del usuario.",
+                "operationId": "2f032076daedd37570b14e067992d96b",
+                "responses": {
+                    "200": {
+                        "description": "Sesiones cerradas",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/profile": {
+            "get": {
+                "tags": [
+                    "Autenticación"
+                ],
+                "summary": "Obtener perfil",
+                "description": "Devuelve sólo los campos del perfil propio: id, name, email, phone y avatar_url autenticado o null.",
+                "operationId": "6934b5971933f3f26b7ca39f263e3719",
+                "responses": {
+                    "200": {
+                        "description": "Perfil del usuario",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "user": {
+                                            "$ref": "#/components/schemas/Profile"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            },
+            "put": {
+                "tags": [
+                    "Autenticación"
+                ],
+                "summary": "Actualizar perfil",
+                "description": "Actualiza nombre y teléfono del usuario autenticado. El email se cambia mediante el flujo de verificación; la foto se carga como multipart privado.",
+                "operationId": "ac662ae856fb1cc2239e27417f0496bd",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "maxLength": 255,
+                                        "example": "Ana Pérez"
+                                    },
+                                    "phone": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "maxLength": 20,
+                                        "example": "+57 300 000 0000"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Perfil actualizado",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "user": {
+                                            "$ref": "#/components/schemas/Profile"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "422": {
+                        "description": "Datos inválidos",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/ping": {
+            "get": {
+                "tags": [
+                    "Autenticación"
+                ],
+                "summary": "Verificar sesión",
+                "description": "Devuelve pong si la sesión o el token siguen activos.",
+                "operationId": "d57fe807b937f6e9f262ff14a27e27aa",
+                "responses": {
+                    "200": {
+                        "description": "Sesión activa",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "example": "pong"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/users/{userId}/avatar": {
+            "get": {
+                "tags": [
+                    "Perfil"
+                ],
+                "summary": "Obtener avatar personal privado",
+                "description": "Requiere sesión. Permite el avatar propio o de otro usuario con quien se comparte una conversación/grupo actual; aparecer en búsqueda no concede acceso. Devuelve sólo JPEG, PNG o WebP con Cache-Control private, no-store y X-Content-Type-Options nosniff; 404 sin foto o recurso no visible. No expone la clave de storage.",
+                "operationId": "d107d4bc13b2140f84fff1af36c139fa",
+                "parameters": [
+                    {
+                        "name": "userId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Imagen privada",
+                        "content": {
+                            "image/jpeg": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            },
+                            "image/png": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            },
+                            "image/webp": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "404": {
+                        "description": "Foto ausente o usuario no visible"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/avatar": {
+            "get": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Obtener avatar privado del grupo",
+                "description": "Requiere sesión y membresía actual. Devuelve sólo JPEG, PNG o WebP con Cache-Control private, no-store y X-Content-Type-Options nosniff; 403 para no miembro y 404 sin grupo/foto. No expone la clave de storage.",
+                "operationId": "c85a916f7fb52bfba928a92817467201",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Imagen privada",
+                        "content": {
+                            "image/jpeg": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            },
+                            "image/png": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            },
+                            "image/webp": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No miembro actual"
+                    },
+                    "404": {
+                        "description": "Grupo o foto no encontrados"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            },
+            "post": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Actualizar foto del grupo",
+                "description": "Sólo creador/admin en grupos activos. JPEG/PNG/WebP hasta 5,242,880 bytes en almacenamiento local privado.",
+                "operationId": "869393af555f83655bb502e8c9973a3d",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "avatar": {
+                                        "type": "string",
+                                        "format": "binary"
+                                    }
+                                },
+                                "required": [
+                                    "avatar"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Foto guardada; no se devuelve clave ni ruta de almacenamiento.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GroupAvatarUploadResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "Sin permisos"
+                    },
+                    "422": {
+                        "description": "Foto inválida"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations": {
+            "get": {
+                "tags": [
+                    "Conversaciones"
+                ],
+                "summary": "Listar conversaciones",
+                "description": "Devuelve las conversaciones del usuario con participantes, último mensaje, mensaje fijado (o null) y mensajes sin leer. Excluye las conversaciones que el usuario eliminó de su lista (deleted_at propio) y aquéllas sin ningún mensaje visible para él (también se excluyen los mensajes ocultos por deleted_messages); aplica a directas y grupos. unread_count, latest_message y pinned_message no cambian por este filtro.",
+                "operationId": "89bd31af199daeaae1554602b70c38c5",
+                "responses": {
+                    "200": {
+                        "description": "Conversaciones del usuario",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/Conversation"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            },
+            "post": {
+                "tags": [
+                    "Conversaciones"
+                ],
+                "summary": "Crear conversación",
+                "description": "Crea un chat directo o un grupo. Si la conversación directa o el grupo ya existen, devuelve la existente.",
+                "operationId": "52da35f469edd4f10bd23bad85b62776",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "user_ids": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "integer"
+                                        },
+                                        "example": [
+                                            2
+                                        ]
+                                    },
+                                    "name": {
+                                        "type": "string",
+                                        "nullable": true,
+                                        "maxLength": 255,
+                                        "example": "Equipo de soporte"
+                                    },
+                                    "is_group": {
+                                        "type": "boolean",
+                                        "example": false
+                                    }
+                                },
+                                "required": [
+                                    "user_ids"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Conversación existente reutilizada",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Conversation"
+                                }
+                            }
+                        }
+                    },
+                    "201": {
+                        "description": "Conversación creada",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Conversation"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "422": {
+                        "description": "Datos inválidos",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "No se pudo crear la conversación"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/messages": {
+            "get": {
+                "tags": [
+                    "Mensajes"
+                ],
+                "summary": "Listar mensajes",
+                "description": "Devuelve mensajes visibles en orden ascendente por `id`. Sin `before_id` retorna los últimos `limit` (máximo 50, por defecto 50), actualiza last_read_at y emite MessageRead. Con `before_id` retorna hasta `limit` mensajes con id menor al indicado, sin modificar last_read_at; responde 404 si el mensaje de referencia no existe, no pertenece a la conversación o está oculto para el usuario.",
+                "operationId": "4f7b07b43ed4c4ead7a2faec836a653f",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "description": "ID de la conversación",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 3
+                        }
+                    },
+                    {
+                        "name": "before_id",
+                        "in": "query",
+                        "description": "ID de mensaje de referencia. Devuelve sólo mensajes anteriores (id menor) y no actualiza last_read_at.",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "example": 120
+                        }
+                    },
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "description": "Cantidad máxima de mensajes a devolver (1..50). Por defecto 50.",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 50,
+                            "default": 50,
+                            "example": 50
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Mensajes de la conversación en orden ascendente",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/Message"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "El usuario no participa en la conversación"
+                    },
+                    "404": {
+                        "description": "Conversación no encontrada, o before_id inexistente, de otra conversación u oculto para el usuario"
+                    },
+                    "422": {
+                        "description": "before_id o limit inválidos; limit debe estar entre 1 y 50",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            },
+            "post": {
+                "tags": [
+                    "Mensajes"
+                ],
+                "summary": "Enviar mensaje",
+                "description": "Crea texto JSON o un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, menciones {id,name} y unread_count calculado en servidor.",
+                "operationId": "dedd0d20b4526994ec05b25ea4903430",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "description": "ID de la conversación",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 3
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "content": {
+                                        "type": "string",
+                                        "maxLength": 1000,
+                                        "example": "Hola, ¿cómo estás?"
+                                    },
+                                    "type": {
+                                        "type": "string",
+                                        "description": "Sólo sin adjunto. `audio` sin archivo responde 422; con adjunto el tipo se deriva del MIME y este campo se ignora.",
+                                        "enum": [
+                                            "text",
+                                            "image",
+                                            "video",
+                                            "file",
+                                            "audio"
+                                        ]
+                                    },
+                                    "reply_to_message_id": {
+                                        "type": "integer",
+                                        "nullable": true
+                                    },
+                                    "mentions": {
+                                        "type": "array",
+                                        "description": "Opcional. IDs de miembros actuales del grupo a mencionar; se deduplican, no pueden incluir al autor y sólo se aceptan en grupos (en directas responde 422).",
+                                        "items": {
+                                            "type": "integer"
+                                        },
+                                        "maxItems": 100
+                                    }
+                                },
+                                "required": [
+                                    "content"
+                                ]
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "attachment": {
+                                        "type": "string",
+                                        "format": "binary"
+                                    },
+                                    "caption": {
+                                        "type": "string",
+                                        "description": "Texto opcional del mensaje.",
+                                        "nullable": true,
+                                        "maxLength": 1000
+                                    },
+                                    "reply_to_message_id": {
+                                        "type": "integer",
+                                        "nullable": true
+                                    },
+                                    "mentions": {
+                                        "type": "array",
+                                        "description": "Opcional. IDs de miembros actuales del grupo a mencionar; se deduplican, no pueden incluir al autor y sólo se aceptan en grupos (en directas responde 422).",
+                                        "items": {
+                                            "type": "integer"
+                                        },
+                                        "maxItems": 100
+                                    }
+                                },
+                                "required": [
+                                    "attachment"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "201": {
+                        "description": "Mensaje creado",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Message"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "El usuario no participa en la conversación"
+                    },
+                    "422": {
+                        "description": "Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100 o menciones en conversación directa",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}": {
+            "delete": {
+                "tags": [
+                    "Conversaciones"
+                ],
+                "summary": "Eliminar conversación de mi lista",
+                "description": "Marca la conversación como eliminada sólo para el usuario autenticado (deleted_at en su fila de conversation_participants). No borra mensajes ni afecta a otros participantes, y es idempotente (204). Permitido también en grupos archivados. Un mensaje nuevo restaura el chat para todos los que lo habían eliminado.",
+                "operationId": "b8e39b78d8d8b71fcff481838d24940d",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "description": "ID de la conversación",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 3
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Conversación eliminada de la lista del usuario; idempotente y sin contenido"
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "El usuario no participa en la conversación"
+                    },
+                    "404": {
+                        "description": "Conversación no encontrada"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            },
+            "get": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Consultar perfil de grupo",
+                "operationId": "14bb02c2cc75aad258d0099f4241d14b",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Perfil del grupo; pending_transfer sólo aparece para creador y destinatario de la oferta pendiente.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GroupProfile"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No miembro"
+                    },
+                    "404": {
+                        "description": "Grupo no encontrado"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            },
+            "patch": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Actualizar grupo",
+                "operationId": "bb9b9d4a8565f6d95abe35539ece8cb0",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "name": {
+                                        "type": "string",
+                                        "maxLength": 255
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Perfil actualizado; pending_transfer sólo aparece para creador y destinatario.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GroupProfile"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "Sin permisos"
+                    },
+                    "422": {
+                        "description": "Validación"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/users/search": {
+            "get": {
+                "tags": [
+                    "Usuarios"
+                ],
+                "summary": "Buscar usuarios",
+                "description": "Busca hasta 10 usuarios por nombre o correo, excluye al autenticado y sólo devuelve id, nombre, avatar y presencia; avatar_url es null sin conversación/grupo compartido y apunta al GET autenticado si existe relación vigente. No incluye email ni teléfono.",
+                "operationId": "e7fde3cba5c7f990ec7b5b85efe3ba68",
+                "parameters": [
+                    {
+                        "name": "query",
+                        "in": "query",
+                        "description": "Texto a buscar en nombre o correo",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "example": "ana"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Usuarios encontrados",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "array",
+                                    "items": {
+                                        "$ref": "#/components/schemas/UserSearchResult"
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "422": {
+                        "description": "Falta el parámetro query",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/messages/{messageId}": {
+            "delete": {
+                "tags": [
+                    "Mensajes"
+                ],
+                "summary": "Eliminar mensaje",
+                "description": "Marca el mensaje como eliminado para el usuario autenticado. No borra el mensaje de otros participantes.",
+                "operationId": "d27b8cf99baf60424b2e32d989ab67f5",
+                "parameters": [
+                    {
+                        "name": "messageId",
+                        "in": "path",
+                        "description": "ID del mensaje",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 10
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Mensaje eliminado para el usuario",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "El mensaje pertenece a otro usuario"
+                    },
+                    "404": {
+                        "description": "Mensaje no encontrado"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/read": {
+            "post": {
+                "tags": [
+                    "Mensajes"
+                ],
+                "summary": "Confirmar lectura",
+                "description": "Actualiza last_read_at y emite message.read en el canal privado user.{user_id} únicamente del usuario que leyó; evento: {conversation_id, user_id, unread_count} calculado en servidor.",
+                "operationId": "1a506631119a4be5d3dd740e0b27b03b",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Lectura confirmada; el mismo payload se emite como message.read en el canal privado del usuario.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageReadEvent"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No miembro"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/messages/{messageId}/attachment": {
+            "get": {
+                "tags": [
+                    "Mensajes"
+                ],
+                "summary": "Descargar adjunto privado",
+                "operationId": "c21a21f02c8ce39e4001373be3cb10b0",
+                "parameters": [
+                    {
+                        "name": "messageId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Archivo privado"
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No miembro"
+                    },
+                    "404": {
+                        "description": "Adjunto no encontrado"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/profile/email-change": {
+            "post": {
+                "tags": [
+                    "Perfil"
+                ],
+                "summary": "Iniciar cambio de email",
+                "description": "Requiere sesión/CSRF, rate limit de 3 solicitudes por hora y responde de forma genérica aunque la dirección ya exista. El email vigente no cambia hasta confirmar el token de un solo uso, válido 60 minutos.",
+                "operationId": "f1c646be6f68a25df8d9551e26fcff6d",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "email": {
+                                        "type": "string",
+                                        "format": "email",
+                                        "maxLength": 255
+                                    }
+                                },
+                                "required": [
+                                    "email"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "202": {
+                        "description": "Solicitud aceptada sin revelar existencia"
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "422": {
+                        "description": "Email inválido"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/profile/email-change/confirm": {
+            "post": {
+                "tags": [
+                    "Perfil"
+                ],
+                "summary": "Confirmar cambio de email",
+                "description": "No requiere sesión: valida y consume atómicamente el token firmado de un solo uso, válido 60 minutos. Rate limit de 10 intentos por minuto; replay, alteración y expiración no cambian la cuenta.",
+                "operationId": "8e93557e16ce683a24c06f71d1478658",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "token": {
+                                        "type": "string"
+                                    }
+                                },
+                                "required": [
+                                    "token"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Email actualizado"
+                    },
+                    "422": {
+                        "description": "Token inválido, expirado o usado"
+                    }
+                },
+                "security": []
+            }
+        },
+        "/api/conversations/{conversationId}/participants": {
+            "post": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Agregar miembros al grupo",
+                "operationId": "cb43df9c250342f703888a3d418db0d9",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "user_ids": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "integer"
+                                        }
+                                    }
+                                },
+                                "required": [
+                                    "user_ids"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Perfil actualizado; pending_transfer sólo aparece para creador y destinatario.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GroupProfile"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "Sin permisos"
+                    },
+                    "422": {
+                        "description": "Validación o límite"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/participants/{userId}": {
+            "delete": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Retirar miembro",
+                "description": "El creador puede retirar miembros/admins excepto al creador; un admin sólo puede retirar miembros regulares. Si el usuario retirado es destinatario de una oferta pendiente de transferencia, la transición de la oferta a cancelled y la retirada ocurren en la misma transacción. Después del commit se emite ownership.transfer.cancelled a user.{requested_by_id} y user.{target_id}, con payload exacto {conversation_id, requested_by_id, target_id}; propietario y roles no cambian.",
+                "operationId": "892792ba2572dc7af5820670d77416ab",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "userId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Miembro retirado; si era destinatario de oferta pending, ésta se cancela en la misma transacción y el evento ownership.transfer.cancelled con payload {conversation_id, requested_by_id, target_id} se emite post-commit."
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "Sin permisos"
+                    },
+                    "404": {
+                        "description": "Miembro no encontrado"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/participants/{userId}/role": {
+            "patch": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Cambiar rol de miembro",
+                "operationId": "dd9af28ae233d393b61326124b7767ca",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    },
+                    {
+                        "name": "userId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "role": {
+                                        "type": "string",
+                                        "enum": [
+                                            "admin",
+                                            "member"
+                                        ]
+                                    }
+                                },
+                                "required": [
+                                    "role"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Perfil actualizado; pending_transfer sólo aparece para creador y destinatario.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/GroupProfile"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "Sólo creador o rol del creador no modificable"
+                    },
+                    "422": {
+                        "description": "El rol debe ser admin o member"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/leave": {
+            "post": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Salir del grupo",
+                "description": "Si quien sale es destinatario de una oferta pendiente de transferencia, la transición de la oferta a cancelled y la salida ocurren en la misma transacción. Después del commit se emite ownership.transfer.cancelled a user.{requested_by_id} y user.{target_id}, con payload exacto {conversation_id, requested_by_id, target_id}; propietario y roles no cambian.",
+                "operationId": "7824730391a1a9a8a00391a2be4db476",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Se salió del grupo; si el actor era destinatario de oferta pending, ésta se cancela en la misma transacción y el evento ownership.transfer.cancelled con payload {conversation_id, requested_by_id, target_id} se emite post-commit."
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "Creador debe transferir o archivar"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/transfer-ownership": {
+            "post": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Proponer transferencia de propiedad",
+                "description": "Sólo el creador puede proponer un usuario que ya participa. Responde 202 y mantiene owner/roles sin cambios hasta la aceptación del destinatario.",
+                "operationId": "dbd076d8405898f8fb48783658641954",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "user_id": {
+                                        "type": "integer"
+                                    }
+                                },
+                                "required": [
+                                    "user_id"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "202": {
+                        "description": "Oferta creada y pendiente de aceptación",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "Sólo creador"
+                    },
+                    "422": {
+                        "description": "Destinatario inválido"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/transfer-ownership/accept": {
+            "post": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Aceptar transferencia de propiedad",
+                "operationId": "093ca6226645f3d7262747f2f1a7af62",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Propiedad transferida"
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No destinatario"
+                    },
+                    "422": {
+                        "description": "Oferta inválida"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/transfer-ownership/cancel": {
+            "post": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Cancelar transferencia pendiente",
+                "description": "Sólo el creador puede cancelar su oferta pendiente. La transición a cancelled se guarda antes de emitir, y ownership.transfer.cancelled se emite después del commit en user.{requested_by_id} y user.{target_id}, con payload exacto {conversation_id, requested_by_id, target_id}. No cambia propietario ni roles; la misma transición y evento aplican si el destinatario sale o es retirado.",
+                "operationId": "92186e40f9969ce93eecc157951d2bd7",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Oferta cancelada; evento post-commit ownership.transfer.cancelled a ambas partes con payload exacto {conversation_id, requested_by_id, target_id}."
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "Sólo creador"
+                    },
+                    "422": {
+                        "description": "Sin oferta pendiente"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/transfer-ownership/decline": {
+            "post": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Declinar transferencia pendiente",
+                "description": "Sólo el destinatario actual puede declinar la oferta. La oferta termina sin cambiar propietario ni roles y se notifica a ambas partes.",
+                "operationId": "0301b55d90c0a4d0e9744cfdb5999ae1",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Oferta declinada",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No destinatario"
+                    },
+                    "422": {
+                        "description": "Sin oferta pendiente"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/archive": {
+            "post": {
+                "tags": [
+                    "Grupos"
+                ],
+                "summary": "Archivar grupo",
+                "operationId": "c4fa9508cb9777d64237daa579f5822d",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "integer"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Grupo archivado; pending_transfer sólo aparece para creador y destinatario.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string"
+                                        },
+                                        "group": {
+                                            "$ref": "#/components/schemas/GroupProfile"
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "Sólo creador"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/messages/{messageId}/reaction": {
+            "put": {
+                "tags": [
+                    "Reacciones"
+                ],
+                "summary": "Reaccionar a un mensaje",
+                "description": "Crea o reemplaza la reacción del usuario autenticado. Acepta cualquier emoji válido: 1–32 bytes UTF-8, 1–8 puntos de código y al menos un símbolo/emoji (admite selectores de variación, ZWJ, tonos de piel y keycap). Los seis rápidos (👍, ❤️, 😂, 😮, 😢, 🙏) son sólo atajos de UI. Se rechazan letras, dígitos, espacios, `<`, `>` y cadenas vacías con 422 sin mutar la reacción previa. Autorización en orden: 401 sin sesión, 404 mensaje inexistente u oculto para el usuario, 403 no miembro, 403 grupo archivado y 422 emoji inválido. Tras el commit se emite message.reaction en el canal privado conversation.{id}. Rate limit: PUT y DELETE comparten un limitador de 60 peticiones por minuto por usuario autenticado.",
+                "operationId": "1830783eec900c7175387016bb59503d",
+                "parameters": [
+                    {
+                        "name": "messageId",
+                        "in": "path",
+                        "description": "ID del mensaje",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 12
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "emoji": {
+                                        "type": "string",
+                                        "description": "Cualquier emoji válido: 1–32 bytes UTF-8, 1–8 puntos de código y al menos un símbolo/emoji. Admite selectores de variación (U+FE0F), ZWJ (U+200D), tonos de piel (U+1F3FB–U+1F3FF) y keycap. Atajos rápidos frecuentes: 👍, ❤️, 😂, 😮, 😢, 🙏. Se rechazan letras, dígitos, espacios, `<`, `>` y cadenas vacías.",
+                                        "maxLength": 32,
+                                        "example": "👍"
+                                    }
+                                },
+                                "required": [
+                                    "emoji"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Reacción guardada o reemplazada",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageReactionsResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No miembro o grupo archivado"
+                    },
+                    "404": {
+                        "description": "Mensaje inexistente u oculto para el usuario"
+                    },
+                    "422": {
+                        "description": "Emoji inválido: vacío, letras, dígitos, espacios, `<`/`>` o más de 32 bytes/8 puntos de código",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    },
+                    "429": {
+                        "description": "Límite de 60 peticiones por minuto y usuario superado. PUT y DELETE comparten el mismo contador por usuario autenticado; cuerpo { message }.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "example": "Too Many Attempts."
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "No se pudo guardar la reacción"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            },
+            "delete": {
+                "tags": [
+                    "Reacciones"
+                ],
+                "summary": "Quitar mi reacción",
+                "description": "Elimina la reacción del usuario autenticado. Idempotente: sin reacción previa responde 200 con el estado actual. Mismas reglas de autorización que PUT y emite message.reaction con emoji null después del commit. Rate limit: PUT y DELETE comparten un limitador de 60 peticiones por minuto por usuario autenticado.",
+                "operationId": "973d61463f87d3a5df3d2a3aacdd52af",
+                "parameters": [
+                    {
+                        "name": "messageId",
+                        "in": "path",
+                        "description": "ID del mensaje",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 12
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Reacción eliminada o inexistente",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/MessageReactionsResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No miembro o grupo archivado"
+                    },
+                    "404": {
+                        "description": "Mensaje inexistente u oculto para el usuario"
+                    },
+                    "429": {
+                        "description": "Límite de 60 peticiones por minuto y usuario superado. PUT y DELETE comparten el mismo contador por usuario autenticado; cuerpo { message }.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "properties": {
+                                        "message": {
+                                            "type": "string",
+                                            "example": "Too Many Attempts."
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "No se pudo guardar la reacción"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/conversations/{conversationId}/pin": {
+            "put": {
+                "tags": [
+                    "Mensajes"
+                ],
+                "summary": "Fijar mensaje",
+                "description": "Fija un mensaje en la conversación; si ya había uno, lo reemplaza (un solo fijado por conversación). Autorización en orden: 401 sin sesión, 404 conversación inexistente, 403 no miembro, 403 grupo archivado, 403 en grupos sin rol creator/admin, 422 message_id ausente o inválido, 404 mensaje inexistente u oculto para el usuario y 422 mensaje de otra conversación. Devuelve `{ pinned }` con la misma serialización que el resto de mensajes (reacciones, menciones, reply_to, adjunto y usuario sin PII) y emite message.pinned en el canal privado conversation.{id} después del commit.",
+                "operationId": "303bc388dc177c98fa97f9cebcdbd54a",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "description": "ID de la conversación",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 3
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "message_id": {
+                                        "type": "integer",
+                                        "minimum": 1,
+                                        "example": 12
+                                    }
+                                },
+                                "required": [
+                                    "message_id"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Mensaje fijado o reemplazado",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PinnedMessageResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No miembro, grupo archivado o rol insuficiente en grupo"
+                    },
+                    "404": {
+                        "description": "Conversación inexistente, o mensaje inexistente u oculto para el usuario"
+                    },
+                    "422": {
+                        "description": "message_id ausente o inválido, o mensaje de otra conversación",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ValidationError"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            },
+            "delete": {
+                "tags": [
+                    "Mensajes"
+                ],
+                "summary": "Quitar mensaje fijado",
+                "description": "Quita el mensaje fijado de la conversación. Es idempotente: sin fijado previo responde 200 con `{ pinned: null }`. Mismas reglas de autorización que PUT. Si existía un fijado, emite message.unpinned en el canal privado conversation.{id} después del commit; si no existía, no emite evento.",
+                "operationId": "36d0435a0cd9b5c81276995076894375",
+                "parameters": [
+                    {
+                        "name": "conversationId",
+                        "in": "path",
+                        "description": "ID de la conversación",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 3
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Mensaje fijado eliminado o inexistente",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/PinnedMessageResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "403": {
+                        "description": "No miembro, grupo archivado o rol insuficiente en grupo"
+                    },
+                    "404": {
+                        "description": "Conversación inexistente"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        },
+        "/api/profile/avatar": {
+            "post": {
+                "tags": [
+                    "Perfil"
+                ],
+                "summary": "Actualizar foto personal",
+                "description": "Sólo modifica la foto del usuario autenticado. JPEG/PNG/WebP con máximo 5,242,880 bytes en almacenamiento local privado.",
+                "operationId": "ebeccaf3f0ea24e6c41fdf549d61041e",
+                "requestBody": {
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "type": "object",
+                                "properties": {
+                                    "avatar": {
+                                        "type": "string",
+                                        "format": "binary"
+                                    }
+                                },
+                                "required": [
+                                    "avatar"
+                                ]
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "responses": {
+                    "200": {
+                        "description": "Foto guardada; no se devuelve clave ni ruta de almacenamiento.",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ProfileAvatarUploadResponse"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "No autenticado"
+                    },
+                    "422": {
+                        "description": "Foto inválida"
+                    }
+                },
+                "security": [
+                    {
+                        "sessionCookie": []
+                    },
+                    {
+                        "bearerAuth": []
+                    }
+                ]
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "User": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "name": {
+                        "type": "string",
+                        "example": "Ana Pérez"
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email",
+                        "example": "ana@example.test"
+                    },
+                    "email_verified_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "avatar_url": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": "/api/users/1/avatar"
+                    },
+                    "phone": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": "+57 300 000 0000"
+                    },
+                    "status": {
+                        "type": "string",
+                        "example": "online"
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                }
+            },
+            "Profile": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "email": {
+                        "type": "string",
+                        "format": "email"
+                    },
+                    "phone": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "avatar_url": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": "/api/users/1/avatar"
+                    }
+                }
+            },
+            "ValidationError": {
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string",
+                        "example": "Error de validación"
+                    },
+                    "errors": {
+                        "type": "object",
+                        "additionalProperties": {
+                            "type": "array",
+                            "items": {
+                                "type": "string"
+                            }
+                        },
+                        "example": {
+                            "email": [
+                                "El correo ya está registrado."
+                            ]
+                        }
+                    }
+                }
+            },
+            "MessageReadEvent": {
+                "type": "object",
+                "properties": {
+                    "conversation_id": {
+                        "type": "integer"
+                    },
+                    "user_id": {
+                        "type": "integer"
+                    },
+                    "unread_count": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "OwnershipTransferOfferedEvent": {
+                "type": "object",
+                "description": "Evento ownership.transfer.offered, privado para user.{target_id}. Payload exacto de oferta; sin email ni teléfono.",
+                "properties": {
+                    "conversation_id": {
+                        "type": "integer"
+                    },
+                    "group_name": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "requested_by": {
+                        "type": "object",
+                        "properties": {
+                            "id": {
+                                "type": "integer"
+                            },
+                            "name": {
+                                "type": "string"
+                            },
+                            "avatar_url": {
+                                "type": "string",
+                                "nullable": true,
+                                "example": "/api/users/1/avatar"
+                            }
+                        },
+                        "required": [
+                            "id",
+                            "name",
+                            "avatar_url"
+                        ]
+                    }
+                },
+                "required": [
+                    "conversation_id",
+                    "group_name",
+                    "requested_by"
+                ]
+            },
+            "OwnershipTransferAcceptedEvent": {
+                "type": "object",
+                "description": "Evento ownership.transfer.accepted, privado para conversation.{conversation_id} y sus miembros actuales; emitido después del commit.",
+                "properties": {
+                    "conversation_id": {
+                        "type": "integer"
+                    },
+                    "previous_creator_id": {
+                        "type": "integer"
+                    },
+                    "created_by": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "conversation_id",
+                    "previous_creator_id",
+                    "created_by"
+                ]
+            },
+            "OwnershipTransferCancelledEvent": {
+                "type": "object",
+                "description": "Evento ownership.transfer.cancelled, privado para user.{requested_by_id} y user.{target_id}; se emite después del commit con payload exacto {conversation_id, requested_by_id, target_id}.",
+                "properties": {
+                    "conversation_id": {
+                        "type": "integer"
+                    },
+                    "requested_by_id": {
+                        "type": "integer"
+                    },
+                    "target_id": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "conversation_id",
+                    "requested_by_id",
+                    "target_id"
+                ]
+            },
+            "OwnershipTransferDeclinedEvent": {
+                "type": "object",
+                "description": "Evento ownership.transfer.declined, privado para user.{requested_by_id} y user.{target_id}; se emite después de declinar la oferta.",
+                "properties": {
+                    "conversation_id": {
+                        "type": "integer"
+                    },
+                    "requested_by_id": {
+                        "type": "integer"
+                    },
+                    "target_id": {
+                        "type": "integer"
+                    }
+                },
+                "required": [
+                    "conversation_id",
+                    "requested_by_id",
+                    "target_id"
+                ]
+            },
+            "MessageResponse": {
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string",
+                        "example": "Operación realizada correctamente"
+                    }
+                }
+            },
+            "ProfileAvatarUploadResponse": {
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string",
+                        "example": "Foto personal actualizada."
+                    },
+                    "avatar_url": {
+                        "type": "string",
+                        "description": "URL relativa del endpoint autenticado del avatar personal; nunca una clave o ruta de almacenamiento.",
+                        "example": "/api/users/1/avatar"
+                    }
+                }
+            },
+            "GroupAvatarUploadResponse": {
+                "type": "object",
+                "properties": {
+                    "message": {
+                        "type": "string",
+                        "example": "Foto del grupo actualizada."
+                    },
+                    "avatar_url": {
+                        "type": "string",
+                        "description": "URL relativa del endpoint autenticado del avatar grupal; nunca una clave o ruta de almacenamiento.",
+                        "example": "/api/conversations/3/avatar"
+                    }
+                }
+            },
+            "PendingOwnershipTransfer": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "requested_by_id": {
+                        "type": "integer"
+                    },
+                    "target_id": {
+                        "type": "integer"
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                },
+                "required": [
+                    "id",
+                    "requested_by_id",
+                    "target_id",
+                    "created_at"
+                ]
+            },
+            "GroupProfile": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string",
+                        "nullable": true
+                    },
+                    "is_group": {
+                        "type": "boolean",
+                        "example": true
+                    },
+                    "avatar_url": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": "/api/conversations/3/avatar"
+                    },
+                    "created_by": {
+                        "type": "integer"
+                    },
+                    "archived_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "participants": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SafeParticipant"
+                        }
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "pending_transfer": {
+                        "$ref": "#/components/schemas/PendingOwnershipTransfer"
+                    }
+                }
+            },
+            "SafeParticipant": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "avatar_url": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": "/api/users/1/avatar"
+                    },
+                    "is_online": {
+                        "type": "boolean",
+                        "nullable": true
+                    },
+                    "role": {
+                        "type": "string",
+                        "nullable": true,
+                        "enum": [
+                            "creator",
+                            "admin",
+                            "member"
+                        ]
+                    }
+                }
+            },
+            "MessageReplyPreview": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "user_id": {
+                        "type": "integer"
+                    },
+                    "user": {
+                        "$ref": "#/components/schemas/SafeParticipant"
+                    },
+                    "excerpt": {
+                        "type": "string"
+                    }
+                }
+            },
+            "MessageAttachment": {
+                "type": "object",
+                "description": "Adjunto privado. Para type = audio, mime_type es el MIME canónico guardado (audio/mpeg, audio/ogg, audio/wav o audio/webm); el servidor no valida ni expone la duración del audio (tope de 120 s sólo en UI, D5).",
+                "properties": {
+                    "name": {
+                        "type": "string"
+                    },
+                    "mime_type": {
+                        "type": "string"
+                    },
+                    "size_bytes": {
+                        "type": "integer"
+                    }
+                }
+            },
+            "ReactionSummary": {
+                "type": "object",
+                "description": "Contador por emoji visible para el usuario autenticado; nunca incluye identidades de terceros. Orden: primero los seis rápidos (👍, ❤️, 😂, 😮, 😢, 🙏) en ese orden y después el resto por count descendente y, en empate, por punto de código ascendente.",
+                "properties": {
+                    "emoji": {
+                        "type": "string",
+                        "description": "Cualquier emoji válido; los seis rápidos son sólo atajos de UI.",
+                        "maxLength": 32,
+                        "example": "👍"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "example": 3
+                    },
+                    "reacted_by_me": {
+                        "type": "boolean",
+                        "example": true
+                    }
+                },
+                "required": [
+                    "emoji",
+                    "count",
+                    "reacted_by_me"
+                ]
+            },
+            "ReactionCount": {
+                "type": "object",
+                "description": "Contador agregado sin datos del visor, usado en el evento message.reaction. Mismo orden que ReactionSummary.",
+                "properties": {
+                    "emoji": {
+                        "type": "string",
+                        "description": "Cualquier emoji válido almacenado para el mensaje.",
+                        "maxLength": 32,
+                        "example": "👍"
+                    },
+                    "count": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "example": 2
+                    }
+                },
+                "required": [
+                    "emoji",
+                    "count"
+                ]
+            },
+            "MessageReactionsResponse": {
+                "type": "object",
+                "description": "Estado de reacciones del mensaje tras PUT/DELETE, con cualquier emoji válido y sólo los que tienen count >= 1. Orden: seis rápidos primero y después el resto por count descendente y, en empate, por punto de código.",
+                "properties": {
+                    "message_id": {
+                        "type": "integer",
+                        "example": 12
+                    },
+                    "reactions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ReactionSummary"
+                        }
+                    }
+                },
+                "required": [
+                    "message_id",
+                    "reactions"
+                ]
+            },
+            "MessageReactionEvent": {
+                "type": "object",
+                "description": "Evento message.reaction emitido después del commit en el canal privado conversation.{id}. Sin reacted_by_me, identidades ni rutas internas.",
+                "properties": {
+                    "conversation_id": {
+                        "type": "integer",
+                        "example": 7
+                    },
+                    "message_id": {
+                        "type": "integer",
+                        "example": 12
+                    },
+                    "user_id": {
+                        "type": "integer",
+                        "example": 4
+                    },
+                    "emoji": {
+                        "type": "string",
+                        "description": "Emoji resultante (cualquier emoji válido), o null si el usuario quitó su reacción.",
+                        "nullable": true,
+                        "maxLength": 32,
+                        "example": "❤️"
+                    },
+                    "reactions": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/ReactionCount"
+                        }
+                    }
+                },
+                "required": [
+                    "conversation_id",
+                    "message_id",
+                    "user_id",
+                    "emoji",
+                    "reactions"
+                ]
+            },
+            "MessageMention": {
+                "type": "object",
+                "description": "Mención de un mensaje de grupo; sólo expone id y nombre, nunca email ni teléfono.",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "example": 2
+                    },
+                    "name": {
+                        "type": "string",
+                        "example": "Ana Pérez"
+                    }
+                },
+                "required": [
+                    "id",
+                    "name"
+                ]
+            },
+            "PinnedMessageResponse": {
+                "type": "object",
+                "description": "Estado del mensaje fijado tras PUT o DELETE /api/conversations/{id}/pin. `pinned` usa la misma serialización que el resto de mensajes o null si no hay fijado.",
+                "properties": {
+                    "pinned": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/Message"
+                            }
+                        ]
+                    }
+                },
+                "required": [
+                    "pinned"
+                ]
+            },
+            "PinnedMessageEvent": {
+                "type": "object",
+                "description": "Evento message.pinned o message.unpinned, emitido después del commit en el canal privado conversation.{conversation_id}. Payload exacto {conversation_id, message_id, pinned_by}; sin PII. En unpinned, pinned_by identifica a quien quitó el fijado.",
+                "properties": {
+                    "conversation_id": {
+                        "type": "integer",
+                        "example": 7
+                    },
+                    "message_id": {
+                        "type": "integer",
+                        "example": 12
+                    },
+                    "pinned_by": {
+                        "type": "integer",
+                        "description": "Usuario que fijó o quitó el mensaje; sólo el identificador interno.",
+                        "example": 4
+                    }
+                },
+                "required": [
+                    "conversation_id",
+                    "message_id",
+                    "pinned_by"
+                ]
+            },
+            "Message": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "example": 10
+                    },
+                    "conversation_id": {
+                        "type": "integer",
+                        "example": 3
+                    },
+                    "user_id": {
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "content": {
+                        "type": "string",
+                        "example": "Hola, ¿cómo estás?"
+                    },
+                    "type": {
+                        "type": "string",
+                        "description": "Con adjunto se deriva del MIME detectado en servidor. `audio` no implica validación de duración: el servidor no analiza el audio y el tope de 120 s es sólo de UI (D5).",
+                        "enum": [
+                            "text",
+                            "image",
+                            "video",
+                            "file",
+                            "audio"
+                        ],
+                        "example": "text"
+                    },
+                    "reply_to_message_id": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "reply_to": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MessageReplyPreview"
+                            },
+                            {
+                                "type": "object",
+                                "nullable": true,
+                                "enum": [
+                                    null
+                                ]
+                            }
+                        ]
+                    },
+                    "attachment": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MessageAttachment"
+                            },
+                            {
+                                "type": "object",
+                                "nullable": true,
+                                "enum": [
+                                    null
+                                ]
+                            }
+                        ]
+                    },
+                    "reactions": {
+                        "type": "array",
+                        "description": "Contadores con cualquier emoji válido; orden: seis rápidos primero y después count descendente con desempate por punto de código. [] sin reacciones.",
+                        "items": {
+                            "$ref": "#/components/schemas/ReactionSummary"
+                        }
+                    },
+                    "mentions": {
+                        "type": "array",
+                        "description": "Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.",
+                        "items": {
+                            "$ref": "#/components/schemas/MessageMention"
+                        }
+                    },
+                    "is_read": {
+                        "type": "boolean",
+                        "example": false
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "user": {
+                        "$ref": "#/components/schemas/SafeParticipant"
+                    }
+                }
+            },
+            "MessageEventPayload": {
+                "type": "object",
+                "description": "Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions y mentions dentro del mensaje; las menciones sólo exponen id y nombre.",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "example": 10
+                    },
+                    "conversation_id": {
+                        "type": "integer",
+                        "example": 3
+                    },
+                    "user_id": {
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "content": {
+                        "type": "string",
+                        "example": "Hola, ¿cómo estás?"
+                    },
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "text",
+                            "image",
+                            "video",
+                            "file",
+                            "audio"
+                        ],
+                        "example": "text"
+                    },
+                    "reply_to_message_id": {
+                        "type": "integer",
+                        "nullable": true
+                    },
+                    "attachment": {
+                        "oneOf": [
+                            {
+                                "$ref": "#/components/schemas/MessageAttachment"
+                            },
+                            {
+                                "type": "object",
+                                "nullable": true,
+                                "enum": [
+                                    null
+                                ]
+                            }
+                        ]
+                    },
+                    "reactions": {
+                        "type": "array",
+                        "description": "[] en mensajes recién creados.",
+                        "items": {
+                            "$ref": "#/components/schemas/ReactionSummary"
+                        }
+                    },
+                    "mentions": {
+                        "type": "array",
+                        "description": "Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.",
+                        "items": {
+                            "$ref": "#/components/schemas/MessageMention"
+                        }
+                    },
+                    "user": {
+                        "$ref": "#/components/schemas/SafeParticipant"
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    }
+                },
+                "required": [
+                    "id",
+                    "conversation_id",
+                    "user_id",
+                    "content",
+                    "type",
+                    "reply_to_message_id",
+                    "attachment",
+                    "reactions",
+                    "mentions",
+                    "user",
+                    "created_at"
+                ]
+            },
+            "MessageSentEvent": {
+                "type": "object",
+                "description": "Evento message.sent, emitido en el canal privado conversation.{id} al crear un mensaje. Payload: { message }.",
+                "properties": {
+                    "message": {
+                        "$ref": "#/components/schemas/MessageEventPayload"
+                    }
+                },
+                "required": [
+                    "message"
+                ]
+            },
+            "MessageNewEvent": {
+                "type": "object",
+                "description": "Evento message.new, emitido a cada miembro distinto del autor en user.{id}. Payload: { message, conversation_id, unread_count }.",
+                "properties": {
+                    "message": {
+                        "$ref": "#/components/schemas/MessageEventPayload"
+                    },
+                    "conversation_id": {
+                        "type": "integer",
+                        "example": 3
+                    },
+                    "unread_count": {
+                        "type": "integer",
+                        "example": 2
+                    }
+                },
+                "required": [
+                    "message",
+                    "conversation_id",
+                    "unread_count"
+                ]
+            },
+            "Conversation": {
+                "type": "object",
+                "properties": {
+                    "id": {
+                        "type": "integer",
+                        "example": 3
+                    },
+                    "name": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": "Equipo de soporte"
+                    },
+                    "is_group": {
+                        "type": "boolean",
+                        "example": false
+                    },
+                    "avatar_url": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": null
+                    },
+                    "created_by": {
+                        "type": "integer",
+                        "example": 1
+                    },
+                    "archived_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "nullable": true
+                    },
+                    "created_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "updated_at": {
+                        "type": "string",
+                        "format": "date-time"
+                    },
+                    "participants": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/SafeParticipant"
+                        }
+                    },
+                    "latest_message": {
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/Message"
+                            }
+                        ]
+                    },
+                    "pinned_message": {
+                        "description": "Mensaje fijado de la conversación serializado, o null. No altera unread_count ni last_read_at.",
+                        "nullable": true,
+                        "allOf": [
+                            {
+                                "$ref": "#/components/schemas/Message"
+                            }
+                        ]
+                    },
+                    "unread_count": {
+                        "type": "integer",
+                        "example": 0
+                    }
+                }
+            },
+            "UserSearchResult": {
+                "type": "object",
+                "description": "Resultado de búsqueda sin email ni teléfono; avatar_url sólo se incluye cuando se comparte una conversación/grupo actual y es null en los demás casos.",
+                "properties": {
+                    "id": {
+                        "type": "integer"
+                    },
+                    "name": {
+                        "type": "string"
+                    },
+                    "avatar_url": {
+                        "type": "string",
+                        "nullable": true,
+                        "example": "/api/users/1/avatar"
+                    },
+                    "is_online": {
+                        "type": "boolean"
+                    }
+                }
+            }
+        },
+        "securitySchemes": {
+            "sessionCookie": {
+                "type": "apiKey",
+                "description": "Cookie de sesión httpOnly emitida por Laravel. Requiere llamar antes a /sanctum/csrf-cookie y enviar X-XSRF-TOKEN en POST, PUT y DELETE.",
+                "name": "nexochat-session",
+                "in": "cookie"
+            },
+            "bearerAuth": {
+                "type": "http",
+                "description": "Token Bearer para clientes no navegador o integraciones.",
+                "scheme": "bearer",
+                "bearerFormat": "Sanctum"
+            }
+        }
+    },
+    "tags": [
+        {
+            "name": "Autenticación",
+            "description": "Autenticación"
+        },
+        {
+            "name": "Perfil",
+            "description": "Perfil"
+        },
+        {
+            "name": "Grupos",
+            "description": "Grupos"
+        },
+        {
+            "name": "Conversaciones",
+            "description": "Conversaciones"
+        },
+        {
+            "name": "Mensajes",
+            "description": "Mensajes"
+        },
+        {
+            "name": "Usuarios",
+            "description": "Usuarios"
+        },
+        {
+            "name": "Reacciones",
+            "description": "Reacciones"
+        }
+    ]
+}

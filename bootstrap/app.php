@@ -13,22 +13,28 @@ return Application::configure(basePath: dirname(__DIR__))
         web: __DIR__.'/../routes/web.php',
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
-        channels: __DIR__.'/../routes/channels.php',
         health: '/up',
     )
+    // /broadcasting/auth reutiliza la sesión web y exige autenticación explícita:
+    // así una petición sin sesión responde 401 (no 403) y los canales de
+    // presencia/privados solo se autorizan para usuarios autenticados.
+    ->withBroadcasting(
+        __DIR__.'/../routes/channels.php',
+        ['middleware' => ['web', 'auth']],
+    )
     ->withMiddleware(function (Middleware $middleware) {
-        // Middleware para API que incluye Sanctum
+        // Middleware para API que incluye Sanctum en modo SPA.
+        // EnsureFrontendRequestsAreStateful activa sesión y CSRF para los hosts stateful,
+        // de modo que la cookie httpOnly autentique también las rutas de /api.
         $middleware->api(prepend: [
-            //EnsureFrontendRequestsAreStateful::class,
+            EnsureFrontendRequestsAreStateful::class,
             \Illuminate\Http\Middleware\HandleCors::class,
-            \Illuminate\Routing\Middleware\ThrottleRequests::with(6000, 1), // CORREGIDO: sin array
+            \Illuminate\Routing\Middleware\ThrottleRequests::with(6000, 1),
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
         ]);
 
-        // Middleware para web
-        $middleware->web(append: [
-            \Illuminate\Routing\Middleware\SubstituteBindings::class,
-        ]);
+        // El grupo web se deja con el valor por defecto de Laravel para no
+        // perder ValidateCsrfToken, que emite la cookie XSRF-TOKEN.
 
         // Alias de middleware
         $middleware->alias([
@@ -45,14 +51,8 @@ return Application::configure(basePath: dirname(__DIR__))
             'ability' => \Laravel\Sanctum\Http\Middleware\CheckForAnyAbility::class,
         ]);
 
-        // Middleware groups
-        $middleware->group('web', [
-            \Illuminate\Cookie\Middleware\EncryptCookies::class,
-            \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
-            \Illuminate\Session\Middleware\StartSession::class,
-            \Illuminate\View\Middleware\ShareErrorsFromSession::class,
-            \Illuminate\Routing\Middleware\SubstituteBindings::class,
-        ]);
+        // El grupo web se deja con el valor por defecto de Laravel para no
+        // perder ValidateCsrfToken, que emite la cookie XSRF-TOKEN.
     })
     ->withExceptions(function (Exceptions $exceptions) {
         // Manejo de excepciones para API
