@@ -23,6 +23,8 @@ class StickersTest extends TestCase
 
     private const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/rQAAAABJRU5ErkJggg==';
 
+    private const GIF_BASE64 = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
     public function test_sticker_migrations_are_reversible(): void
     {
         $this->assertTrue(Schema::hasTable('sticker_collections'));
@@ -100,17 +102,17 @@ class StickersTest extends TestCase
         $user = User::factory()->create();
         $png = $this->pngBytes();
 
-        // Exactamente 1,048,576 bytes se acepta.
+        // Exactamente 2,621,440 bytes se acepta.
         $exact = UploadedFile::fake()->createWithContent('limite.png', $png);
-        $exact->sizeToReport = 1048576;
+        $exact->sizeToReport = 2621440;
         $this->actingAs($user)->post('/api/stickers', ['image' => $exact])
             ->assertCreated()
             ->assertJsonPath('is_favorite', false);
-        $this->assertDatabaseHas('stickers', ['user_id' => $user->id, 'size_bytes' => 1048576]);
+        $this->assertDatabaseHas('stickers', ['user_id' => $user->id, 'size_bytes' => 2621440]);
 
         // Un byte más se rechaza sin crear filas ni archivos huérfanos.
         $tooBig = UploadedFile::fake()->createWithContent('grande.png', $png);
-        $tooBig->sizeToReport = 1048577;
+        $tooBig->sizeToReport = 2621441;
         $this->actingAs($user)->post('/api/stickers', ['image' => $tooBig])
             ->assertUnprocessable()
             ->assertJsonValidationErrors('image');
@@ -131,6 +133,39 @@ class StickersTest extends TestCase
 
         $this->assertSame(1, Sticker::count());
         $this->assertCount(1, Storage::disk('local')->allFiles('stickers'));
+    }
+
+    public function test_valid_gif_upload_uses_gif_extension_and_rejects_fake_gif(): void
+    {
+        Storage::fake('local');
+        $user = User::factory()->create();
+        $gif = $this->gifBytes();
+
+        // El formato se detecta por contenido, no por la extensión del nombre.
+        $response = $this->actingAs($user)->post('/api/stickers', [
+            'image' => UploadedFile::fake()->createWithContent('animado.txt', $gif),
+        ])->assertCreated();
+
+        $sticker = Sticker::findOrFail($response->json('id'));
+        $this->assertSame('image/gif', $sticker->mime_type);
+        $this->assertStringEndsWith('.gif', $sticker->storage_key);
+        $this->assertSame(strlen($gif), $sticker->size_bytes);
+        Storage::disk('local')->assertExists($sticker->storage_key);
+
+        // La copia conserva el MIME y la extensión GIF.
+        $copyResponse = $this->actingAs($user)
+            ->postJson('/api/stickers/'.$sticker->id.'/copy')
+            ->assertCreated();
+        $copy = Sticker::findOrFail($copyResponse->json('id'));
+        $this->assertSame('image/gif', $copy->mime_type);
+        $this->assertStringEndsWith('.gif', $copy->storage_key);
+        Storage::disk('local')->assertExists($copy->storage_key);
+
+        // Contenido de texto declarado como GIF: MIME falsificado.
+        $this->actingAs($user)->post('/api/stickers', [
+            'image' => UploadedFile::fake()->createWithContent('falso.gif', 'esto no es un gif'),
+        ])->assertUnprocessable()->assertJsonValidationErrors('image');
+        $this->assertSame(2, Sticker::count());
     }
 
     public function test_collections_are_unique_per_user_and_ownership_is_enforced(): void
@@ -559,6 +594,33 @@ class StickersTest extends TestCase
         $this->getJson('/api/stickers/'.$sticker->id.'/image')->assertUnauthorized();
     }
 
+    public function test_sticker_image_endpoint_serves_gif_with_private_headers(): void
+    {
+        Storage::fake('local');
+        $owner = User::factory()->create();
+        $gif = $this->gifBytes();
+        $key = 'stickers/'.Str::uuid().'.gif';
+        Storage::disk('local')->put($key, $gif);
+        $sticker = Sticker::create([
+            'user_id' => $owner->id,
+            'sticker_collection_id' => null,
+            'storage_key' => $key,
+            'mime_type' => 'image/gif',
+            'size_bytes' => strlen($gif),
+            'is_favorite' => false,
+        ]);
+
+        $this->actingAs($owner)->get('/api/stickers/'.$sticker->id.'/image')
+            ->assertOk()
+            ->assertHeader('content-type', 'image/gif')
+            ->assertHeader('cache-control', 'no-store, private')
+            ->assertHeader('x-content-type-options', 'nosniff')
+            ->assertStreamedContent($gif);
+
+        $this->app['auth']->forgetGuards();
+        $this->getJson('/api/stickers/'.$sticker->id.'/image')->assertUnauthorized();
+    }
+
     /**
      * @return array{0: Conversation, 1: User, 2: User, 3: User}
      */
@@ -600,6 +662,14 @@ class StickersTest extends TestCase
     private function pngBytes(): string
     {
         $bytes = base64_decode(self::PNG_BASE64, true);
+        $this->assertIsString($bytes);
+
+        return $bytes;
+    }
+
+    private function gifBytes(): string
+    {
+        $bytes = base64_decode(self::GIF_BASE64, true);
         $this->assertIsString($bytes);
 
         return $bytes;

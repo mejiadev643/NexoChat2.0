@@ -24,12 +24,13 @@ use OpenApi\Attributes as OA;
  */
 class StickerController extends Controller
 {
-    private const MAX_IMAGE_BYTES = 1048576;
+    private const MAX_IMAGE_BYTES = 2621440;
 
     private const MIME_EXTENSIONS = [
         'image/jpeg' => 'jpg',
         'image/png' => 'png',
         'image/webp' => 'webp',
+        'image/gif' => 'gif',
     ];
 
     /**
@@ -77,12 +78,12 @@ class StickerController extends Controller
     }
 
     /**
-     * Sube una imagen JPEG/PNG/WebP de hasta 1 MB y crea el sticker.
+     * Sube una imagen JPEG/PNG/WebP/GIF de hasta 2.5 MiB y crea el sticker.
      */
     #[OA\Post(
         path: '/api/stickers',
         summary: 'Crear sticker',
-        description: 'Crea un sticker propio a partir de una imagen JPEG, PNG o WebP detectada por contenido y de hasta 1,048,576 bytes. La imagen se guarda en disco local privado. collection_id e is_favorite son opcionales; la colección debe pertenecer al usuario autenticado. Devuelve 201 con { id, image_url, is_favorite, collection_id } sin clave de almacenamiento.',
+        description: 'Crea un sticker propio a partir de una imagen JPEG, PNG, WebP o GIF detectada por contenido y de hasta 2,621,440 bytes. La imagen se guarda en disco local privado. collection_id e is_favorite son opcionales; la colección debe pertenecer al usuario autenticado. Devuelve 201 con { id, image_url, is_favorite, collection_id } sin clave de almacenamiento.',
         tags: ['Stickers'],
         requestBody: new OA\RequestBody(
             required: true,
@@ -108,7 +109,7 @@ class StickerController extends Controller
             new OA\Response(response: 401, description: 'No autenticado'),
             new OA\Response(
                 response: 422,
-                description: 'Imagen ausente, >1 MB, MIME no permitido o colección ajena',
+                description: 'Imagen ausente, >2.5 MiB, MIME no permitido o colección ajena',
                 content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
             ),
             new OA\Response(response: 500, description: 'No se pudo guardar la imagen'),
@@ -383,7 +384,7 @@ class StickerController extends Controller
 
         $extension = self::MIME_EXTENSIONS[$sticker->mime_type]
             ?? strtolower(pathinfo($sourceKey, PATHINFO_EXTENSION));
-        if (!in_array($extension, ['jpg', 'jpeg', 'png', 'webp'], true)) {
+        if (!in_array($extension, ['jpg', 'jpeg', 'png', 'webp', 'gif'], true)) {
             return response()->json(['message' => 'Sticker no encontrado.'], 404);
         }
         $newKey = 'stickers/'.Str::uuid().'.'.$extension;
@@ -531,7 +532,7 @@ class StickerController extends Controller
     #[OA\Get(
         path: '/api/stickers/{stickerId}/image',
         summary: 'Obtener imagen de sticker',
-        description: 'Sirve el binario privado del sticker con el MIME real (JPEG, PNG o WebP), Cache-Control private, no-store y X-Content-Type-Options nosniff. Permitido al dueño o a miembros de una conversación con un mensaje que use el sticker; responde 404 si no existe, no hay acceso o el archivo no es una imagen permitida.',
+        description: 'Sirve el binario privado del sticker con el MIME real (JPEG, PNG, WebP o GIF), Cache-Control private, no-store y X-Content-Type-Options nosniff. Permitido al dueño o a miembros de una conversación con un mensaje que use el sticker; responde 404 si no existe, no hay acceso o el archivo no es una imagen permitida.',
         tags: ['Stickers'],
         parameters: [
             new OA\Parameter(
@@ -547,6 +548,7 @@ class StickerController extends Controller
                 new OA\MediaType(mediaType: 'image/jpeg', schema: new OA\Schema(type: 'string', format: 'binary')),
                 new OA\MediaType(mediaType: 'image/png', schema: new OA\Schema(type: 'string', format: 'binary')),
                 new OA\MediaType(mediaType: 'image/webp', schema: new OA\Schema(type: 'string', format: 'binary')),
+                new OA\MediaType(mediaType: 'image/gif', schema: new OA\Schema(type: 'string', format: 'binary')),
             ]),
             new OA\Response(response: 401, description: 'No autenticado'),
             new OA\Response(response: 404, description: 'Sticker inexistente, sin acceso o archivo no válido'),
@@ -608,14 +610,14 @@ class StickerController extends Controller
         if ($size > self::MAX_IMAGE_BYTES) {
             return response()->json([
                 'message' => 'Error de validación',
-                'errors' => ['image' => ['La imagen no puede superar 1 MB (1,048,576 bytes).']],
+                'errors' => ['image' => ['La imagen no puede superar 2.5 MB (2,621,440 bytes).']],
             ], 422);
         }
         $mime = MediaMimeDetector::detect($file->getRealPath());
         if (!isset(self::MIME_EXTENSIONS[$mime])) {
             return response()->json([
                 'message' => 'Error de validación',
-                'errors' => ['image' => ['Formato no permitido. Usa una imagen JPEG, PNG o WebP válida.']],
+                'errors' => ['image' => ['Formato no permitido. Usa una imagen JPEG, PNG, WebP o GIF válida.']],
             ], 422);
         }
 

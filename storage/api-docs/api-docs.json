@@ -2295,7 +2295,7 @@
                     "Stickers"
                 ],
                 "summary": "Crear sticker",
-                "description": "Crea un sticker propio a partir de una imagen JPEG, PNG o WebP detectada por contenido y de hasta 1,048,576 bytes. La imagen se guarda en disco local privado. collection_id e is_favorite son opcionales; la colección debe pertenecer al usuario autenticado. Devuelve 201 con { id, image_url, is_favorite, collection_id } sin clave de almacenamiento.",
+                "description": "Crea un sticker propio a partir de una imagen JPEG, PNG, WebP o GIF detectada por contenido y de hasta 2,621,440 bytes. La imagen se guarda en disco local privado. collection_id e is_favorite son opcionales; la colección debe pertenecer al usuario autenticado. Devuelve 201 con { id, image_url, is_favorite, collection_id } sin clave de almacenamiento.",
                 "operationId": "2f1f06b29655fb76258373f167e953e8",
                 "requestBody": {
                     "content": {
@@ -2339,7 +2339,7 @@
                         "description": "No autenticado"
                     },
                     "422": {
-                        "description": "Imagen ausente, >1 MB, MIME no permitido o colección ajena",
+                        "description": "Imagen ausente, >2.5 MiB, MIME no permitido o colección ajena",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -2692,7 +2692,7 @@
                     "Stickers"
                 ],
                 "summary": "Obtener imagen de sticker",
-                "description": "Sirve el binario privado del sticker con el MIME real (JPEG, PNG o WebP), Cache-Control private, no-store y X-Content-Type-Options nosniff. Permitido al dueño o a miembros de una conversación con un mensaje que use el sticker; responde 404 si no existe, no hay acceso o el archivo no es una imagen permitida.",
+                "description": "Sirve el binario privado del sticker con el MIME real (JPEG, PNG, WebP o GIF), Cache-Control private, no-store y X-Content-Type-Options nosniff. Permitido al dueño o a miembros de una conversación con un mensaje que use el sticker; responde 404 si no existe, no hay acceso o el archivo no es una imagen permitida.",
                 "operationId": "8fe29fb21e290fc2a16bb313af8b107c",
                 "parameters": [
                     {
@@ -2723,6 +2723,12 @@
                                 }
                             },
                             "image/webp": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            },
+                            "image/gif": {
                                 "schema": {
                                     "type": "string",
                                     "format": "binary"
