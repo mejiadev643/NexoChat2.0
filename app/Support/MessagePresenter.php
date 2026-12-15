@@ -78,6 +78,7 @@ final class MessagePresenter
                 'id' => $mention->user_id,
                 'name' => $mention->user?->name,
             ])->values()->all(),
+            'mention_all' => (bool) $message->mention_all,
             'view_once' => $isViewOnce,
             'viewed' => $isViewOnce ? self::viewedFor($message, $viewerId) : false,
             'user' => $user ? ['id' => $user->id, 'name' => $user->name, 'avatar_url' => AvatarUrls::forUser($user)] : null,

@@ -236,7 +236,7 @@ class ChatController extends Controller
     #[OA\Post(
         path: '/api/conversations/{conversationId}/messages',
         summary: 'Enviar mensaje',
-        description: 'Crea texto JSON, un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes o un mensaje de sticker con `sticker_id`. `sticker_id` es exclusivo: no se puede combinar con content, caption ni adjunto (422) y el sticker debe pertenecer al emisor (422 si es ajeno); se guarda como type `sticker` con content vacío y `sticker: {id, image_url}` en la serialización. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Con `view_once: true` (JSON o multipart) se permite texto (`content`/`caption`), una imagen JPEG/PNG/WebP o ambos; se rechazan otros adjuntos, `sticker_id` o mensaje vacío (422) y se guarda `view_once=true` con type `text` o `image`. Los mensajes view_once nunca exponen content, attachment ni sticker en REST ni eventos (content "", attachment null, sticker null, view_once true); tampoco generan vista previa. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, sticker {id,image_url}, menciones {id,name}, view_once/viewed/edited_at y unread_count calculado en servidor.',
+        description: 'Crea texto JSON, un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes o un mensaje de sticker con `sticker_id`. `sticker_id` es exclusivo: no se puede combinar con content, caption ni adjunto (422) y el sticker debe pertenecer al emisor (422 si es ajeno); se guarda como type `sticker` con content vacío y `sticker: {id, image_url}` en la serialización. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Con `view_once: true` (JSON o multipart) se permite texto (`content`/`caption`), una imagen JPEG/PNG/WebP o ambos; se rechazan otros adjuntos, `sticker_id` o mensaje vacío (422) y se guarda `view_once=true` con type `text` o `image`. Los mensajes view_once nunca exponen content, attachment ni sticker en REST ni eventos (content "", attachment null, sticker null, view_once true); tampoco generan vista previa. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. `mention_all` booleano opcional (o texto exacto `"true"`/`"1"` → true, `"false"`/`"0"` → false, sin distinguir mayúsculas y con trim opcional; cualquier otro valor → 422 en mention_all); sólo se acepta en grupos y, con true, exige el token completo `@todos` en minúsculas exactas en content/caption (incluido view_once), responde 422 en directa, sticker o sin token, expande en servidor a todos los miembros actuales del grupo excepto el autor combinados/deduplicados con `mentions` (explícitas primero en orden recibido y luego el resto por user_id ascendente) y persiste mention_all=true con las menciones de todos los destinatarios; `mention_all: false` equivale a omitirlo. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, sticker {id,image_url}, menciones {id,name}, mention_all, view_once/viewed/edited_at y unread_count calculado en servidor.',
         tags: ['Mensajes'],
         parameters: [
             new OA\Parameter(
@@ -257,6 +257,7 @@ class ChatController extends Controller
                     new OA\Property(property: 'view_once', type: 'boolean', default: false, description: 'Si es true, envía un mensaje de una sola vez (texto y/o una imagen JPEG/PNG/WebP).'),
                     new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
                     new OA\Property(property: 'mentions', type: 'array', maxItems: 100, description: 'Opcional. IDs de miembros actuales del grupo a mencionar; se deduplican, no pueden incluir al autor y sólo se aceptan en grupos (en directas responde 422).', items: new OA\Items(type: 'integer')),
+                    new OA\Property(property: 'mention_all', type: 'boolean', default: false, description: 'Opcional. Acepta booleano o texto exacto `"true"`/`"1"` (`true`) y `"false"`/`"0"` (`false`), sin distinguir mayúsculas y con trim opcional; cualquier otro valor responde 422 en mention_all. Sólo en grupos: con true exige el token completo `@todos` en minúsculas exactas en content/caption (incluido view_once) y expande en servidor a todos los miembros actuales del grupo excepto el autor, combinando y deduplicando con mentions; si la expansión supera 100 destinatarios responde 422 en mentions. En directa, sticker o sin token responde 422 en mention_all.'),
                 ])),
                 new OA\MediaType(mediaType: 'multipart/form-data', schema: new OA\Schema(type: 'object', properties: [
                     new OA\Property(property: 'attachment', type: 'string', format: 'binary'),
@@ -265,6 +266,7 @@ class ChatController extends Controller
                     new OA\Property(property: 'view_once', type: 'boolean', default: false, description: 'Si es true, envía un mensaje de una sola vez (texto y/o una imagen JPEG/PNG/WebP).'),
                     new OA\Property(property: 'reply_to_message_id', type: 'integer', nullable: true),
                     new OA\Property(property: 'mentions', type: 'array', maxItems: 100, description: 'Opcional. IDs de miembros actuales del grupo a mencionar; se deduplican, no pueden incluir al autor y sólo se aceptan en grupos (en directas responde 422).', items: new OA\Items(type: 'integer')),
+                    new OA\Property(property: 'mention_all', type: 'boolean', default: false, description: 'Opcional. Acepta booleano o texto exacto `"true"`/`"1"` (`true`) y `"false"`/`"0"` (`false`), sin distinguir mayúsculas y con trim opcional; cualquier otro valor responde 422 en mention_all. Sólo en grupos: con true exige el token completo `@todos` en minúsculas exactas en caption (incluido view_once) y expande a todos los miembros actuales excepto el autor; en directa, sticker o sin token responde 422 en mention_all. La expansión resultante se rechaza con 422 en mentions si supera 100 destinatarios.'),
                 ])),
             ]
         ),
@@ -278,7 +280,7 @@ class ChatController extends Controller
             new OA\Response(response: 403, description: 'El usuario no participa en la conversación'),
             new OA\Response(
                 response: 422,
-                description: 'Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100, menciones en conversación directa, sticker_id combinado con texto/adjunto o sticker ajeno/inexistente, o view_once vacío, con sticker u otro adjunto distinto de imagen',
+                description: 'Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100, menciones en conversación directa, mention_all no booleano, en conversación directa, en sticker o con mention_all=true sin token @todos válido, sticker_id combinado con texto/adjunto o sticker ajeno/inexistente, o view_once vacío, con sticker u otro adjunto distinto de imagen',
                 content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
             ),
         ],
@@ -295,6 +297,26 @@ class ChatController extends Controller
             ]);
         }
         $isViewOnce = $request->boolean('view_once');
+        // `mention_all` sólo admite booleanos reales o texto exacto
+        // "true"/"1"/"false"/"0" (sin distinguir mayúsculas y con trim
+        // opcional). Cualquier otro valor queda null y falla `boolean` con 422
+        // en mention_all.
+        if ($request->exists('mention_all')) {
+            $rawMentionAll = $request->input('mention_all');
+            if (is_bool($rawMentionAll)) {
+                $normalizedMentionAll = $rawMentionAll;
+            } elseif (is_string($rawMentionAll)) {
+                $normalizedMentionAll = match (strtolower(trim($rawMentionAll))) {
+                    'true', '1' => true,
+                    'false', '0' => false,
+                    default => null,
+                };
+            } else {
+                $normalizedMentionAll = null;
+            }
+            $request->merge(['mention_all' => $normalizedMentionAll]);
+        }
+        $isMentionAll = $request->boolean('mention_all');
         // `sticker_id` es exclusivo: no se combina con content, caption ni adjunto.
         $hasSticker = $request->exists('sticker_id')
             && $request->input('sticker_id') !== null
@@ -302,6 +324,7 @@ class ChatController extends Controller
         $validator = Validator::make($request->all(), [
             'sticker_id' => 'sometimes|nullable|integer|min:1',
             'view_once' => 'sometimes|boolean',
+            'mention_all' => 'sometimes|boolean',
             // Los mensajes view_once admiten content o caption indistintamente;
             // el resto conserva las reglas previas de exclusividad.
             'content' => $hasSticker || ($hasAttachment && !$isViewOnce) ? 'prohibited' : 'nullable|string|max:1000',
@@ -371,6 +394,24 @@ class ChatController extends Controller
         if (!$conversation->isMember($user->id)) return response()->json(['message' => 'No tienes acceso a esta conversación.'], 403);
         if ($conversation->is_group && $conversation->archived_at) return response()->json(['message' => 'El grupo está archivado en modo lectura.'], 403);
 
+        // La mención global sólo existe en grupos y exige el token @todos
+        // completo (minúsculas exactas) en el texto resultante; un sticker no
+        // tiene texto y por tanto nunca puede llevar mention_all.
+        if ($isMentionAll) {
+            if (!$conversation->is_group) {
+                return response()->json([
+                    'message' => 'Error de validación',
+                    'errors' => ['mention_all' => ['Las menciones globales sólo están disponibles en conversaciones de grupo.']],
+                ], 422);
+            }
+            if ($hasSticker || !$this->hasTodosToken($text)) {
+                return response()->json([
+                    'message' => 'Error de validación',
+                    'errors' => ['mention_all' => ['El mensaje debe incluir @todos para avisar a todo el grupo.']],
+                ], 422);
+            }
+        }
+
         $sticker = null;
         if ($hasSticker) {
             $sticker = Sticker::whereKey((int) $data['sticker_id'])
@@ -410,7 +451,7 @@ class ChatController extends Controller
         }
         $key = null;
         try {
-            $result = DB::transaction(function () use ($data, $text, $file, $attachment, $conversation, $user, $mentionIds, $sticker, $isViewOnce, &$key) {
+            $result = DB::transaction(function () use ($data, $text, $file, $attachment, $conversation, $user, $mentionIds, $sticker, $isViewOnce, $isMentionAll, &$key) {
                 // La conversación se bloquea para que la validación de
                 // membresía y la inserción ocurran sobre el mismo estado.
                 $lockedConversation = Conversation::whereKey($conversation->id)->lockForUpdate()->first();
@@ -443,6 +484,40 @@ class ChatController extends Controller
                 if ($mentionError = $this->validateMentions($lockedConversation, (int) $user->id, $mentionIds, true)) {
                     return ['response' => $mentionError];
                 }
+                // Con mention_all el servidor expande a todos los miembros
+                // actuales del grupo menos el autor, con lock de membresía, y
+                // combina/deduplica con las menciones explícitas (primero las
+                // explícitas en orden recibido; después el resto por user_id).
+                $recipientIds = $mentionIds;
+                if ($isMentionAll) {
+                    $memberIds = DB::table('conversation_participants')
+                        ->where('conversation_id', $lockedConversation->id)
+                        ->orderBy('user_id')
+                        ->lockForUpdate()
+                        ->pluck('user_id')
+                        ->map(fn ($id) => (int) $id)
+                        ->all();
+                    foreach ($memberIds as $memberId) {
+                        if ($memberId === (int) $user->id) {
+                            continue;
+                        }
+                        if (!in_array($memberId, $recipientIds, true)) {
+                            $recipientIds[] = $memberId;
+                        }
+                    }
+                    // Límite defensivo tras expandir: un grupo manipulado en BD
+                    // podría superar los 100 destinatarios aunque la API no lo permita.
+                    if (count($recipientIds) > 100) {
+                        return ['response' => response()->json([
+                            'message' => 'Error de validación',
+                            'errors' => ['mentions' => ['No se pueden mencionar más de 100 personas.']],
+                        ], 422)];
+                    }
+                    // Revalida el conjunto expandido dentro de la transacción.
+                    if ($mentionError = $this->validateMentions($lockedConversation, (int) $user->id, $recipientIds, true)) {
+                        return ['response' => $mentionError];
+                    }
+                }
 
                 $messageType = $lockedSticker
                     ? 'sticker'
@@ -459,6 +534,7 @@ class ChatController extends Controller
                     'reply_to_message_id' => $data['reply_to_message_id'] ?? null,
                     'sticker_id' => $lockedSticker?->id,
                     'view_once' => $isViewOnce,
+                    'mention_all' => $isMentionAll,
                 ]);
                 if ($file) {
                     $key = 'message-attachments/'.Str::uuid().'.'.$attachment['extension'];
@@ -469,7 +545,7 @@ class ChatController extends Controller
                     ]);
                 }
                 // Las menciones se guardan en la misma transacción que el mensaje.
-                foreach ($mentionIds as $mentionedId) {
+                foreach ($recipientIds as $mentionedId) {
                     $message->mentions()->create(['user_id' => $mentionedId]);
                 }
                 // Un mensaje nuevo (texto o adjunto) restaura la conversación en
@@ -1178,6 +1254,18 @@ class ChatController extends Controller
         $count = $conversation->unreadMessagesCount($userId);
         event(new MessageRead($conversation->id, $userId, $count));
         return ['conversation_id' => $conversation->id, 'user_id' => $userId, 'unread_count' => $count];
+    }
+
+    /**
+     * Comprueba el token completo `@todos` en minúsculas exactas.
+     *
+     * No cuenta dentro de otra palabra (`@todos2`, `@todostenis`) ni dentro de
+     * un correo (`correo@todos`): el carácter anterior debe ser inicio o no
+     * ser letra/dígito/guion bajo/@ y el siguiente no letra/dígito/guion bajo.
+     */
+    private function hasTodosToken(string $text): bool
+    {
+        return preg_match('/(?<![\p{L}\p{N}_@])@todos(?![\p{L}\p{N}_])/u', $text) === 1;
     }
 
     /**

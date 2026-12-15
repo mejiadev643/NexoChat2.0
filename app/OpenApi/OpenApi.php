@@ -448,7 +448,8 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'sticker', ref: '#/components/schemas/StickerSummary', nullable: true, description: 'Sticker del mensaje o null; nunca incluye storage_key. Siempre null cuando view_once = true.'),
         new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true, description: 'Vista previa del primer enlace del mensaje; null en mensajes antiguos, sin enlace, view_once o mientras el job no termina.'),
         new OA\Property(property: 'reactions', type: 'array', items: new OA\Items(ref: '#/components/schemas/ReactionSummary'), description: 'Contadores con cualquier emoji válido; orden: seis rápidos primero y después count descendente con desempate por punto de código. [] sin reacciones.'),
-        new OA\Property(property: 'mentions', type: 'array', items: new OA\Items(ref: '#/components/schemas/MessageMention'), description: 'Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.'),
+        new OA\Property(property: 'mentions', type: 'array', items: new OA\Items(ref: '#/components/schemas/MessageMention'), description: 'Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre. Con mention_all=true contiene todos los destinatarios notificados (miembros del grupo excepto el autor) combinados y deduplicados con las menciones explícitas, en orden estable.'),
+        new OA\Property(property: 'mention_all', type: 'boolean', example: false, description: 'true si el mensaje usó la mención global @todos en un grupo; false por defecto (mensajes antiguos, directas o sin mención global). Siempre presente como booleano en REST.'),
         new OA\Property(property: 'view_once', type: 'boolean', example: false, description: 'Mensaje de una sola vez: oculta content, attachment y sticker en REST y eventos hasta invocar /view.'),
         new OA\Property(property: 'viewed', type: 'boolean', example: false, description: 'Para view_once: el autor ve true si alguien ya lo vio; el resto ve true si el propio usuario ya lo vio. false en mensajes normales.'),
         new OA\Property(property: 'is_read', type: 'boolean', example: false),
@@ -460,9 +461,9 @@ use OpenApi\Attributes as OA;
 )]
 #[OA\Schema(
     schema: 'MessageEventPayload',
-    description: 'Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions, sticker, link_preview, view_once, viewed y edited_at dentro del mensaje; las menciones sólo exponen id y nombre y sticker incluye width/height (o null) sin storage_key. Si view_once = true, content es "", attachment y sticker son null.',
+    description: 'Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions, mention_all, sticker, link_preview, view_once, viewed y edited_at dentro del mensaje; las menciones sólo exponen id y nombre y sticker incluye width/height (o null) sin storage_key. Si view_once = true, content es "", attachment y sticker son null; mention_all y mentions se mantienen visibles.',
     type: 'object',
-    required: ['id', 'conversation_id', 'user_id', 'content', 'type', 'reply_to_message_id', 'attachment', 'sticker', 'link_preview', 'reactions', 'mentions', 'view_once', 'viewed', 'user', 'created_at', 'edited_at'],
+    required: ['id', 'conversation_id', 'user_id', 'content', 'type', 'reply_to_message_id', 'attachment', 'sticker', 'link_preview', 'reactions', 'mentions', 'mention_all', 'view_once', 'viewed', 'user', 'created_at', 'edited_at'],
     properties: [
         new OA\Property(property: 'id', type: 'integer', example: 10),
         new OA\Property(property: 'conversation_id', type: 'integer', example: 3),
@@ -474,7 +475,8 @@ use OpenApi\Attributes as OA;
         new OA\Property(property: 'sticker', ref: '#/components/schemas/StickerSummary', nullable: true, description: 'Sticker del mensaje o null; nunca incluye storage_key. Siempre null cuando view_once = true.'),
         new OA\Property(property: 'link_preview', ref: '#/components/schemas/LinkPreview', nullable: true, description: 'null en mensajes recién creados hasta que llegue message.preview, en mensajes sin enlace o en view_once.'),
         new OA\Property(property: 'reactions', type: 'array', items: new OA\Items(ref: '#/components/schemas/ReactionSummary'), description: '[] en mensajes recién creados.'),
-        new OA\Property(property: 'mentions', type: 'array', items: new OA\Items(ref: '#/components/schemas/MessageMention'), description: 'Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.'),
+        new OA\Property(property: 'mentions', type: 'array', items: new OA\Items(ref: '#/components/schemas/MessageMention'), description: 'Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre. Con mention_all=true contiene todos los destinatarios notificados (miembros del grupo excepto el autor) combinados y deduplicados con las menciones explícitas, en orden estable.'),
+        new OA\Property(property: 'mention_all', type: 'boolean', example: false, description: 'Mismo valor que REST: true si el mensaje usó la mención global @todos en un grupo; false por defecto. Se incluye también cuando view_once = true.'),
         new OA\Property(property: 'view_once', type: 'boolean', example: false),
         new OA\Property(property: 'viewed', type: 'boolean', example: false),
         new OA\Property(property: 'user', ref: '#/components/schemas/SafeParticipant'),
@@ -484,7 +486,7 @@ use OpenApi\Attributes as OA;
 )]
 #[OA\Schema(
     schema: 'MessageSentEvent',
-    description: 'Evento message.sent, emitido en el canal privado conversation.{id} al crear un mensaje. Payload: { message }. Para view_once, message usa la misma serialización oculta (content "", attachment null, sticker null, link_preview null, view_once true).',
+    description: 'Evento message.sent, emitido en el canal privado conversation.{id} al crear un mensaje. Payload: { message }. Incluye mention_all y mentions con la misma forma que REST. Para view_once, message usa la misma serialización oculta (content "", attachment null, sticker null, link_preview null, view_once true) manteniendo mention_all y mentions.',
     type: 'object',
     required: ['message'],
     properties: [
@@ -493,7 +495,7 @@ use OpenApi\Attributes as OA;
 )]
 #[OA\Schema(
     schema: 'MessageNewEvent',
-    description: 'Evento message.new, emitido a cada miembro distinto del autor en user.{id}. Payload: { message, conversation_id, unread_count }. Para view_once, message oculta content, attachment, sticker y link_preview.',
+    description: 'Evento message.new, emitido a cada miembro distinto del autor en user.{id}. Payload: { message, conversation_id, unread_count }. Incluye mention_all y mentions con la misma forma que REST. Para view_once, message oculta content, attachment, sticker y link_preview manteniendo mention_all y mentions.',
     type: 'object',
     required: ['message', 'conversation_id', 'unread_count'],
     properties: [

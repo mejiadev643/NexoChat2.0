@@ -14,7 +14,7 @@ class Message extends Model
     protected $fillable = [
         'conversation_id', 'user_id', 'content', 'type', 'file_path', 'is_read',
         'reply_to_message_id', 'sticker_id', 'link_preview', 'link_preview_image',
-        'edited_at', 'view_once',
+        'edited_at', 'view_once', 'mention_all',
     ];
 
     protected $hidden = ['file_path', 'link_preview_image'];
@@ -24,6 +24,7 @@ class Message extends Model
         'link_preview' => 'array',
         'edited_at' => 'datetime',
         'view_once' => 'boolean',
+        'mention_all' => 'boolean',
     ];
 
     public function conversation(): BelongsTo

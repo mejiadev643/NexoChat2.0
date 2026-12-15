@@ -59,6 +59,7 @@ class MessageSent implements ShouldBroadcastNow
                     'id' => $mention->user_id,
                     'name' => $mention->user?->name,
                 ])->values()->all(),
+                'mention_all' => (bool) $message->mention_all,
                 'view_once' => $isViewOnce,
                 'viewed' => false,
                 'user' => $message->user ? ['id' => $message->user->id, 'name' => $message->user->name, 'avatar_url' => AvatarUrls::forUser($message->user)] : null,

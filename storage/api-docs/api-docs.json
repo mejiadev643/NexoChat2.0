@@ -784,7 +784,7 @@
                     "Mensajes"
                 ],
                 "summary": "Enviar mensaje",
-                "description": "Crea texto JSON, un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes o un mensaje de sticker con `sticker_id`. `sticker_id` es exclusivo: no se puede combinar con content, caption ni adjunto (422) y el sticker debe pertenecer al emisor (422 si es ajeno); se guarda como type `sticker` con content vacío y `sticker: {id, image_url}` en la serialización. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Con `view_once: true` (JSON o multipart) se permite texto (`content`/`caption`), una imagen JPEG/PNG/WebP o ambos; se rechazan otros adjuntos, `sticker_id` o mensaje vacío (422) y se guarda `view_once=true` con type `text` o `image`. Los mensajes view_once nunca exponen content, attachment ni sticker en REST ni eventos (content \"\", attachment null, sticker null, view_once true); tampoco generan vista previa. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, sticker {id,image_url}, menciones {id,name}, view_once/viewed/edited_at y unread_count calculado en servidor.",
+                "description": "Crea texto JSON, un mensaje multipart con un único adjunto privado de hasta 26,214,400 bytes o un mensaje de sticker con `sticker_id`. `sticker_id` es exclusivo: no se puede combinar con content, caption ni adjunto (422) y el sticker debe pertenecer al emisor (422 si es ajeno); se guarda como type `sticker` con content vacío y `sticker: {id, image_url}` en la serialización. En multipart, caption opcional se almacena como content; JSON conserva { content } para texto. Con `view_once: true` (JSON o multipart) se permite texto (`content`/`caption`), una imagen JPEG/PNG/WebP o ambos; se rechazan otros adjuntos, `sticker_id` o mensaje vacío (422) y se guarda `view_once=true` con type `text` o `image`. Los mensajes view_once nunca exponen content, attachment ni sticker en REST ni eventos (content \"\", attachment null, sticker null, view_once true); tampoco generan vista previa. Allowlist por extensión y contenido: JPEG, PNG, WebP, MP4, WebM (audio o vídeo), MP3, OGG, WAV, PDF, TXT, CSV, DOCX, XLSX y PPTX; no acepta file_path. Con adjunto, type se deriva del MIME detectado (audio/* → audio) y no del cliente. El servidor NO valida la duración del audio: el tope de 120 s es sólo de UI (D5) y un audio válido dentro de 25 MiB se acepta aunque dure más. Un type audio declarado en JSON sin adjunto responde 422. reply_to_message_id debe ser visible y de la misma conversación. `mentions` opcional sólo en grupos: IDs de miembros actuales distintos del autor, máximo 100, deduplicados; en conversación directa responde 422. `mention_all` booleano opcional (o texto exacto `\"true\"`/`\"1\"` → true, `\"false\"`/`\"0\"` → false, sin distinguir mayúsculas y con trim opcional; cualquier otro valor → 422 en mention_all); sólo se acepta en grupos y, con true, exige el token completo `@todos` en minúsculas exactas en content/caption (incluido view_once), responde 422 en directa, sticker o sin token, expande en servidor a todos los miembros actuales del grupo excepto el autor combinados/deduplicados con `mentions` (explícitas primero en orden recibido y luego el resto por user_id ascendente) y persiste mention_all=true con las menciones de todos los destinatarios; `mention_all: false` equivale a omitirlo. Si el texto (content o caption) contiene un primer enlace http(s) de hasta 2048 caracteres, se encola tras el commit un job de un solo intento que obtiene metadatos e imagen de forma segura y emite message.preview en conversation.{id}; la respuesta 201 incluye link_preview null hasta que termine el job. Publica message.sent en conversation.{id} y message.new a cada miembro en user.{id}, con datos de usuario saneados, sticker {id,image_url}, menciones {id,name}, mention_all, view_once/viewed/edited_at y unread_count calculado en servidor.",
                 "operationId": "dedd0d20b4526994ec05b25ea4903430",
                 "parameters": [
                     {
@@ -843,6 +843,11 @@
                                             "type": "integer"
                                         },
                                         "maxItems": 100
+                                    },
+                                    "mention_all": {
+                                        "type": "boolean",
+                                        "description": "Opcional. Acepta booleano o texto exacto `\"true\"`/`\"1\"` (`true`) y `\"false\"`/`\"0\"` (`false`), sin distinguir mayúsculas y con trim opcional; cualquier otro valor responde 422 en mention_all. Sólo en grupos: con true exige el token completo `@todos` en minúsculas exactas en content/caption (incluido view_once) y expande en servidor a todos los miembros actuales del grupo excepto el autor, combinando y deduplicando con mentions; si la expansión supera 100 destinatarios responde 422 en mentions. En directa, sticker o sin token responde 422 en mention_all.",
+                                        "default": false
                                     }
                                 }
                             }
@@ -883,6 +888,11 @@
                                             "type": "integer"
                                         },
                                         "maxItems": 100
+                                    },
+                                    "mention_all": {
+                                        "type": "boolean",
+                                        "description": "Opcional. Acepta booleano o texto exacto `\"true\"`/`\"1\"` (`true`) y `\"false\"`/`\"0\"` (`false`), sin distinguir mayúsculas y con trim opcional; cualquier otro valor responde 422 en mention_all. Sólo en grupos: con true exige el token completo `@todos` en minúsculas exactas en caption (incluido view_once) y expande a todos los miembros actuales excepto el autor; en directa, sticker o sin token responde 422 en mention_all. La expansión resultante se rechaza con 422 en mentions si supera 100 destinatarios.",
+                                        "default": false
                                     }
                                 }
                             }
@@ -908,7 +918,7 @@
                         "description": "El usuario no participa en la conversación"
                     },
                     "422": {
-                        "description": "Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100, menciones en conversación directa, sticker_id combinado con texto/adjunto o sticker ajeno/inexistente, o view_once vacío, con sticker u otro adjunto distinto de imagen",
+                        "description": "Datos inválidos; incluye menciones inválidas, no miembros, autor, más de 100, menciones en conversación directa, mention_all no booleano, en conversación directa, en sticker o con mention_all=true sin token @todos válido, sticker_id combinado con texto/adjunto o sticker ajeno/inexistente, o view_once vacío, con sticker u otro adjunto distinto de imagen",
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -3862,10 +3872,15 @@
                     },
                     "mentions": {
                         "type": "array",
-                        "description": "Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.",
+                        "description": "Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre. Con mention_all=true contiene todos los destinatarios notificados (miembros del grupo excepto el autor) combinados y deduplicados con las menciones explícitas, en orden estable.",
                         "items": {
                             "$ref": "#/components/schemas/MessageMention"
                         }
+                    },
+                    "mention_all": {
+                        "type": "boolean",
+                        "description": "true si el mensaje usó la mención global @todos en un grupo; false por defecto (mensajes antiguos, directas o sin mención global). Siempre presente como booleano en REST.",
+                        "example": false
                     },
                     "view_once": {
                         "type": "boolean",
@@ -3902,7 +3917,7 @@
             },
             "MessageEventPayload": {
                 "type": "object",
-                "description": "Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions, sticker, link_preview, view_once, viewed y edited_at dentro del mensaje; las menciones sólo exponen id y nombre y sticker incluye width/height (o null) sin storage_key. Si view_once = true, content es \"\", attachment y sticker son null.",
+                "description": "Mensaje incluido dentro de los eventos message.sent y message.new. Conserva reactions, mentions, mention_all, sticker, link_preview, view_once, viewed y edited_at dentro del mensaje; las menciones sólo exponen id y nombre y sticker incluye width/height (o null) sin storage_key. Si view_once = true, content es \"\", attachment y sticker son null; mention_all y mentions se mantienen visibles.",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -3991,10 +4006,15 @@
                     },
                     "mentions": {
                         "type": "array",
-                        "description": "Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre.",
+                        "description": "Menciones del mensaje en grupos; [] sin menciones. Sólo id y nombre. Con mention_all=true contiene todos los destinatarios notificados (miembros del grupo excepto el autor) combinados y deduplicados con las menciones explícitas, en orden estable.",
                         "items": {
                             "$ref": "#/components/schemas/MessageMention"
                         }
+                    },
+                    "mention_all": {
+                        "type": "boolean",
+                        "description": "Mismo valor que REST: true si el mensaje usó la mención global @todos en un grupo; false por defecto. Se incluye también cuando view_once = true.",
+                        "example": false
                     },
                     "view_once": {
                         "type": "boolean",
@@ -4030,6 +4050,7 @@
                     "link_preview",
                     "reactions",
                     "mentions",
+                    "mention_all",
                     "view_once",
                     "viewed",
                     "user",
@@ -4039,7 +4060,7 @@
             },
             "MessageSentEvent": {
                 "type": "object",
-                "description": "Evento message.sent, emitido en el canal privado conversation.{id} al crear un mensaje. Payload: { message }. Para view_once, message usa la misma serialización oculta (content \"\", attachment null, sticker null, link_preview null, view_once true).",
+                "description": "Evento message.sent, emitido en el canal privado conversation.{id} al crear un mensaje. Payload: { message }. Incluye mention_all y mentions con la misma forma que REST. Para view_once, message usa la misma serialización oculta (content \"\", attachment null, sticker null, link_preview null, view_once true) manteniendo mention_all y mentions.",
                 "properties": {
                     "message": {
                         "$ref": "#/components/schemas/MessageEventPayload"
@@ -4051,7 +4072,7 @@
             },
             "MessageNewEvent": {
                 "type": "object",
-                "description": "Evento message.new, emitido a cada miembro distinto del autor en user.{id}. Payload: { message, conversation_id, unread_count }. Para view_once, message oculta content, attachment, sticker y link_preview.",
+                "description": "Evento message.new, emitido a cada miembro distinto del autor en user.{id}. Payload: { message, conversation_id, unread_count }. Incluye mention_all y mentions con la misma forma que REST. Para view_once, message oculta content, attachment, sticker y link_preview manteniendo mention_all y mentions.",
                 "properties": {
                     "message": {
                         "$ref": "#/components/schemas/MessageEventPayload"

@@ -61,6 +61,7 @@ class NewMessageNotification implements ShouldBroadcastNow
                     'id' => $mention->user_id,
                     'name' => $mention->user?->name,
                 ])->values()->all(),
+                'mention_all' => (bool) $message->mention_all,
                 'view_once' => $isViewOnce,
                 'viewed' => false,
                 'edited_at' => $message->edited_at?->toISOString(),
