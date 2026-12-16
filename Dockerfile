@@ -51,11 +51,11 @@ RUN composer dump-autoload --optimize \
     && chown -R www-data:www-data storage bootstrap/cache \
     && chmod +x docker/php-entrypoint.sh
 
-EXPOSE 8000 8080
+EXPOSE 8010 8080
 
 ENTRYPOINT ["docker/php-entrypoint.sh"]
 # Cada servicio del compose sobreescribe este comando (serve, reverb, queue).
 # --no-reload hace que `artisan serve` reenvíe todas las variables de entorno
 # al servidor `php -S`; sin él solo pasa APP_ENV y el `.env` del host gana
 # (por ejemplo DB_HOST=127.0.0.1 en vez de `db`).
-CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000", "--no-reload"]
+CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8010", "--no-reload"]

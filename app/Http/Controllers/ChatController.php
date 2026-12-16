@@ -127,15 +127,15 @@ class ChatController extends Controller
     /**
      * Devuelve una página de mensajes visibles de la conversación.
      *
-     * Sin `before_id` devuelve los últimos `limit` mensajes ordenados por `id`
-     * ascendente y actualiza `last_read_at`. Con `before_id` entrega los
-     * mensajes con `id` menor, sin marcar lectura; ambos usan el mismo orden
-     * para que una `created_at` retroactiva no rompa la continuidad.
+     * Sin parámetros de modo devuelve los últimos `limit` mensajes ordenados
+     * por `id` ascendente y actualiza `last_read_at`. Con `before_id`,
+     * `after_id` o `from_unread` verdadero entrega la página correspondiente
+     * sin marcar lectura. Sólo se permite un modo activo por petición.
      */
     #[OA\Get(
         path: '/api/conversations/{conversationId}/messages',
         summary: 'Listar mensajes',
-        description: 'Devuelve mensajes visibles en orden ascendente por `id`. Sin `before_id` retorna los últimos `limit` (máximo 50, por defecto 50), actualiza last_read_at y emite MessageRead. Con `before_id` retorna hasta `limit` mensajes con id menor al indicado, sin modificar last_read_at; responde 404 si el mensaje de referencia no existe, no pertenece a la conversación o está oculto para el usuario. Los mensajes view_once se serializan con content "", attachment null, sticker null, link_preview null, view_once true y viewed según el visor; sus citas tienen excerpt "".',
+        description: 'Devuelve mensajes visibles en orden ascendente por `id`. Sin `before_id`, `after_id` ni `from_unread` verdadero retorna los últimos `limit` (máximo 50, por defecto 50), actualiza last_read_at y emite MessageRead (comportamiento legado). Sólo se permite un modo activo por petición: `before_id`, `after_id` o `from_unread` verdadero; combinar dos o más responde 422 con `errors.mode` (from_unread=0/false no activa modo). Con `before_id` retorna hasta `limit` mensajes con id menor al indicado, sin modificar last_read_at; con `after_id` retorna hasta `limit` mensajes con id mayor en orden ascendente, sin modificar last_read_at; ambos cursores responden 404 si el mensaje no existe, no pertenece a la conversación o está oculto para el usuario. Con `from_unread=1`/`true` localiza el primer mensaje visible de otro usuario con created_at mayor que last_read_at (misma definición que unread_count), devuelve hasta `limit` mensajes visibles con id mayor o igual a ese primero en orden ascendente y no modifica last_read_at ni emite MessageRead; si last_read_at es null o no hay no leídos responde 200 con []. Los mensajes view_once se serializan con content "", attachment null, sticker null, link_preview null, view_once true y viewed según el visor; sus citas tienen excerpt "".',
         tags: ['Mensajes'],
         parameters: [
             new OA\Parameter(
@@ -149,8 +149,22 @@ class ChatController extends Controller
                 name: 'before_id',
                 in: 'query',
                 required: false,
-                description: 'ID de mensaje de referencia. Devuelve sólo mensajes anteriores (id menor) y no actualiza last_read_at.',
+                description: 'ID de mensaje de referencia. Devuelve sólo mensajes anteriores (id menor) y no actualiza last_read_at. Exclusivo con after_id y from_unread verdadero.',
                 schema: new OA\Schema(type: 'integer', minimum: 1, example: 120)
+            ),
+            new OA\Parameter(
+                name: 'after_id',
+                in: 'query',
+                required: false,
+                description: 'ID de mensaje de referencia. Devuelve hasta limit mensajes posteriores (id mayor) en orden ascendente, sin actualizar last_read_at; 404 si el cursor no existe, es de otra conversación o está oculto. Exclusivo con before_id y from_unread verdadero.',
+                schema: new OA\Schema(type: 'integer', minimum: 1, example: 120)
+            ),
+            new OA\Parameter(
+                name: 'from_unread',
+                in: 'query',
+                required: false,
+                description: 'Modo desde el primer mensaje no leído del usuario: acepta 1/0/true/false (inválido responde 422). Si es verdadero devuelve hasta limit mensajes visibles en orden ascendente desde el primer no leído (created_at > last_read_at de otro usuario) sin actualizar last_read_at ni emitir MessageRead; 200 [] si last_read_at es null o no hay no leídos. false/0 no activa modo. Exclusivo con before_id y after_id.',
+                schema: new OA\Schema(type: 'boolean', example: true)
             ),
             new OA\Parameter(
                 name: 'limit',
@@ -171,10 +185,10 @@ class ChatController extends Controller
             ),
             new OA\Response(response: 401, description: 'No autenticado'),
             new OA\Response(response: 403, description: 'El usuario no participa en la conversación'),
-            new OA\Response(response: 404, description: 'Conversación no encontrada, o before_id inexistente, de otra conversación u oculto para el usuario'),
+            new OA\Response(response: 404, description: 'Conversación no encontrada, o before_id/after_id inexistente, de otra conversación u oculto para el usuario'),
             new OA\Response(
                 response: 422,
-                description: 'before_id o limit inválidos; limit debe estar entre 1 y 50',
+                description: 'Parámetros inválidos (limit fuera de 1..50, cursores no enteros o menores que 1, from_unread no booleano) o combinación de dos o más modos activos (before_id, after_id, from_unread verdadero); la combinación se reporta en errors.mode',
                 content: new OA\JsonContent(ref: '#/components/schemas/ValidationError')
             ),
         ],
@@ -184,11 +198,39 @@ class ChatController extends Controller
     {
         $validator = Validator::make($request->query(), [
             'before_id' => 'sometimes|integer|min:1',
+            'after_id' => 'sometimes|integer|min:1',
+            // `from_unread` admite 1/0/true/false (sin distinguir mayúsculas y
+            // con trim opcional); cualquier otro valor responde 422.
+            'from_unread' => ['sometimes', function (string $attribute, mixed $value, \Closure $fail) {
+                if (is_bool($value)) {
+                    return;
+                }
+                if (is_string($value) && in_array(strtolower(trim($value)), ['1', '0', 'true', 'false'], true)) {
+                    return;
+                }
+                $fail('El parámetro from_unread debe ser booleano (1, 0, true o false).');
+            }],
             'limit' => 'sometimes|integer|min:1|max:50',
         ]);
         if ($validator->fails()) return response()->json(['message' => 'Error de validación', 'errors' => $validator->errors()], 422);
         $data = $validator->validated();
         $limit = (int) ($data['limit'] ?? 50);
+
+        // Normaliza from_unread sólo para decidir el modo; false/0 no cuenta.
+        $rawFromUnread = $data['from_unread'] ?? null;
+        $fromUnread = $rawFromUnread === true || $rawFromUnread === 1
+            || (is_string($rawFromUnread) && in_array(strtolower(trim($rawFromUnread)), ['1', 'true'], true));
+        $beforeId = array_key_exists('before_id', $data) ? (int) $data['before_id'] : null;
+        $afterId = array_key_exists('after_id', $data) ? (int) $data['after_id'] : null;
+
+        // Un único modo activo por petición: before_id, after_id o from_unread.
+        $activeModes = ($beforeId !== null ? 1 : 0) + ($afterId !== null ? 1 : 0) + ($fromUnread ? 1 : 0);
+        if ($activeModes > 1) {
+            return response()->json([
+                'message' => 'Error de validación',
+                'errors' => ['mode' => ['Sólo se permite un modo por petición: before_id, after_id o from_unread.']],
+            ], 422);
+        }
 
         $user = Auth::user();
         $conversation = Conversation::findOrFail($conversationId);
@@ -197,7 +239,6 @@ class ChatController extends Controller
         $visible = Message::where('conversation_id', $conversation->id)
             ->whereDoesntHave('deletedByUsers', fn ($query) => $query->where('user_id', $user->id));
 
-        $beforeId = array_key_exists('before_id', $data) ? (int) $data['before_id'] : null;
         if ($beforeId !== null) {
             // El cursor debe ser un mensaje de esta conversación y visible para
             // el usuario; de lo contrario no se puede reconstruir la página.
@@ -212,6 +253,52 @@ class ChatController extends Controller
                 ->where('id', '<', $beforeId)
                 ->with(['user', 'attachment', 'sticker', 'views', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
                 ->orderByDesc('id')->limit($limit)->get()->reverse()->values();
+        } elseif ($afterId !== null) {
+            // Cursor de paginación hacia adelante: misma validación de
+            // pertenencia/visibilidad que before_id, sin marcar lectura.
+            $cursorVisible = Message::whereKey($afterId)
+                ->where('conversation_id', $conversation->id)
+                ->whereDoesntHave('deletedByUsers', fn ($query) => $query->where('user_id', $user->id))
+                ->exists();
+            if (!$cursorVisible) return response()->json(['message' => 'Mensaje de referencia no encontrado.'], 404);
+
+            $messages = $visible
+                ->where('id', '>', $afterId)
+                ->with(['user', 'attachment', 'sticker', 'views', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
+                ->orderBy('id')->limit($limit)->get();
+        } elseif ($fromUnread) {
+            // Misma marca de lectura que unread_count: created_at > last_read_at.
+            $lastReadAt = DB::table('conversation_participants')
+                ->where('conversation_id', $conversation->id)
+                ->where('user_id', $user->id)
+                ->value('last_read_at');
+            // Sin marca previa (o sin fila de participante) no hay no leídos.
+            if ($lastReadAt === null) {
+                return response()->json([]);
+            }
+
+            $firstUnreadId = Message::where('conversation_id', $conversation->id)
+                ->where('user_id', '!=', $user->id)
+                ->whereDoesntHave('deletedByUsers', fn ($query) => $query->where('user_id', $user->id))
+                // Misma condición SQL que Conversation::unreadMessagesCount().
+                ->where('created_at', '>', function ($query) use ($conversation, $user) {
+                    $query->select('last_read_at')
+                        ->from('conversation_participants')
+                        ->where('conversation_id', $conversation->id)
+                        ->where('user_id', $user->id);
+                })
+                ->orderBy('id')
+                ->value('id');
+            if ($firstUnreadId === null) {
+                return response()->json([]);
+            }
+
+            // Incluye propios y ajenos visibles desde el primer no leído,
+            // ordenados por id ascendente y limitados; no marca lectura.
+            $messages = $visible
+                ->where('id', '>=', (int) $firstUnreadId)
+                ->with(['user', 'attachment', 'sticker', 'views', 'replyTo.user', 'deletedByUsers', 'replyTo.deletedByUsers', 'mentions.user'])
+                ->orderBy('id')->limit($limit)->get();
         } else {
             $this->persistRead($conversation, $user->id);
             // Orden por ID, igual que el cursor `before_id`, para que una

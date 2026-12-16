@@ -698,7 +698,7 @@
                     "Mensajes"
                 ],
                 "summary": "Listar mensajes",
-                "description": "Devuelve mensajes visibles en orden ascendente por `id`. Sin `before_id` retorna los últimos `limit` (máximo 50, por defecto 50), actualiza last_read_at y emite MessageRead. Con `before_id` retorna hasta `limit` mensajes con id menor al indicado, sin modificar last_read_at; responde 404 si el mensaje de referencia no existe, no pertenece a la conversación o está oculto para el usuario. Los mensajes view_once se serializan con content \"\", attachment null, sticker null, link_preview null, view_once true y viewed según el visor; sus citas tienen excerpt \"\".",
+                "description": "Devuelve mensajes visibles en orden ascendente por `id`. Sin `before_id`, `after_id` ni `from_unread` verdadero retorna los últimos `limit` (máximo 50, por defecto 50), actualiza last_read_at y emite MessageRead (comportamiento legado). Sólo se permite un modo activo por petición: `before_id`, `after_id` o `from_unread` verdadero; combinar dos o más responde 422 con `errors.mode` (from_unread=0/false no activa modo). Con `before_id` retorna hasta `limit` mensajes con id menor al indicado, sin modificar last_read_at; con `after_id` retorna hasta `limit` mensajes con id mayor en orden ascendente, sin modificar last_read_at; ambos cursores responden 404 si el mensaje no existe, no pertenece a la conversación o está oculto para el usuario. Con `from_unread=1`/`true` localiza el primer mensaje visible de otro usuario con created_at mayor que last_read_at (misma definición que unread_count), devuelve hasta `limit` mensajes visibles con id mayor o igual a ese primero en orden ascendente y no modifica last_read_at ni emite MessageRead; si last_read_at es null o no hay no leídos responde 200 con []. Los mensajes view_once se serializan con content \"\", attachment null, sticker null, link_preview null, view_once true y viewed según el visor; sus citas tienen excerpt \"\".",
                 "operationId": "4f7b07b43ed4c4ead7a2faec836a653f",
                 "parameters": [
                     {
@@ -714,12 +714,33 @@
                     {
                         "name": "before_id",
                         "in": "query",
-                        "description": "ID de mensaje de referencia. Devuelve sólo mensajes anteriores (id menor) y no actualiza last_read_at.",
+                        "description": "ID de mensaje de referencia. Devuelve sólo mensajes anteriores (id menor) y no actualiza last_read_at. Exclusivo con after_id y from_unread verdadero.",
                         "required": false,
                         "schema": {
                             "type": "integer",
                             "minimum": 1,
                             "example": 120
+                        }
+                    },
+                    {
+                        "name": "after_id",
+                        "in": "query",
+                        "description": "ID de mensaje de referencia. Devuelve hasta limit mensajes posteriores (id mayor) en orden ascendente, sin actualizar last_read_at; 404 si el cursor no existe, es de otra conversación o está oculto. Exclusivo con before_id y from_unread verdadero.",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "example": 120
+                        }
+                    },
+                    {
+                        "name": "from_unread",
+                        "in": "query",
+                        "description": "Modo desde el primer mensaje no leído del usuario: acepta 1/0/true/false (inválido responde 422). Si es verdadero devuelve hasta limit mensajes visibles en orden ascendente desde el primer no leído (created_at > last_read_at de otro usuario) sin actualizar last_read_at ni emitir MessageRead; 200 [] si last_read_at es null o no hay no leídos. false/0 no activa modo. Exclusivo con before_id y after_id.",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean",
+                            "example": true
                         }
                     },
                     {
@@ -757,10 +778,10 @@
                         "description": "El usuario no participa en la conversación"
                     },
                     "404": {
-                        "description": "Conversación no encontrada, o before_id inexistente, de otra conversación u oculto para el usuario"
+                        "description": "Conversación no encontrada, o before_id/after_id inexistente, de otra conversación u oculto para el usuario"
                     },
                     "422": {
-                        "description": "before_id o limit inválidos; limit debe estar entre 1 y 50",
+                        "description": "Parámetros inválidos (limit fuera de 1..50, cursores no enteros o menores que 1, from_unread no booleano) o combinación de dos o más modos activos (before_id, after_id, from_unread verdadero); la combinación se reporta en errors.mode",
                         "content": {
                             "application/json": {
                                 "schema": {

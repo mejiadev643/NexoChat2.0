@@ -11,7 +11,7 @@ use OpenApi\Attributes as OA;
     title: 'NexoChat API',
     description: 'API de chat interno. El navegador se autentica con cookie de sesión httpOnly y token CSRF (Sanctum SPA); los tokens Bearer quedan reservados para clientes no navegador.'
 )]
-#[OA\Server(url: 'http://localhost:8000', description: 'Entorno local')]
+#[OA\Server(url: 'http://localhost:8010', description: 'Entorno local')]
 #[OA\SecurityScheme(
     securityScheme: 'sessionCookie',
     type: 'apiKey',
